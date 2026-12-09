@@ -1,5 +1,5 @@
 from .. import commands
-from server.constants import dezalgo, censor, contains_URL, derelative, BroadcastType
+from server.constants import dezalgo, censor, contains_URL, derelative, BroadcastType, strip_ic_markup
 from server.exceptions import ClientError, AreaError, ArgumentError, ServerError
 from server import database
 import time
@@ -2017,17 +2017,7 @@ class AOProtocol(asyncio.Protocol):
         if self.client in self.client.area.owners:
             if self.client.area.last_ic_message is not None and sign == "WT":
                 # remove centering chars and strip space chars as well as any coloring
-                msg = (
-                    self.client.area.last_ic_message[4]
-                    .replace("~", "")
-                    .replace("|", "")
-                    .replace("`", "")
-                    .replace("-", "")
-                    .replace("=", "")
-                    .replace("\n", "")
-                    .replace("\\n", "")
-                    .strip()
-                )
+                msg = strip_ic_markup(self.client.area.last_ic_message[4])
                 # actual title possible lol!
                 if len(msg) > 0:
                     self.client.area.testimony.clear()

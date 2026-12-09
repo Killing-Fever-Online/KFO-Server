@@ -8,6 +8,34 @@ from enum import IntFlag
 _SYSTEM_IPID = 0
 
 
+class _TrialMinigameMessages:
+    """Shared DR trial minigame messages."""
+
+    NONE = "There is no minigame running right now."
+    TOPIC_LABEL = "📢TOPIC"
+    TOPIC_NOT_SET = f"{TOPIC_LABEL}: not set yet!"
+    TOPIC_NOT_SET_IC = "NO TOPIC SET! Initiator must set it using `/topic <text>` in OOC."
+    TOPIC_CHANGE_HELP = "Can change using /topic <text> in OOC."
+    JOIN_HELP = (
+        "Use 🗯️OBJECTION!/🗯️COUNTER! shout and @tag someone in the same "
+        "in-character message to join the debate against your target!"
+    )
+    TOPIC_REMINDER = (
+        "📢TOPIC is still not set!!!\nThe initiator must set it with "
+        "/topic <text> or the GM may force-end the minigame via /concede."
+    )
+    BLUE_CONCEDED = "🔵Blue team conceded!"
+    RED_CONCEDED = "🔴Red team conceded!"
+    ALREADY_PTA = "You already started a PTA this trial."
+    NO_RECENT_SPEAKER = f"No recent speaker to object to! {JOIN_HELP}"
+    TARGET_NOT_FOUND = "Interjection minigame - target not found!"
+    TARGET_NOT_PART = "Target is not part of the minigame!"
+    WAIT = "Wait {wait} more second(s)."
+
+
+TRIAL_MINIGAME = _TrialMinigameMessages()
+
+
 class TargetType(Enum):
     # possible keys: ip, OOC, id, cname, ipid, hdid, afk
     IP = 0
@@ -93,6 +121,20 @@ def remove_URL(sample):
 def contains_URL(sample):
     """Determine if string contains a URL in sample string."""
     return re.match(r"http\S+", sample) is not None
+
+
+def strip_ic_markup(text):
+    """Remove IC centering/color markup from a title or topic."""
+    return (
+        text.replace("~", "")
+        .replace("|", "")
+        .replace("`", "")
+        .replace("-", "")
+        .replace("=", "")
+        .replace("\n", "")
+        .replace("\\n", "")
+        .strip()
+    )
 
 
 def encode_ao_packet(params):

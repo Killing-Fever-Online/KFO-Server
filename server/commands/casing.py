@@ -1,5 +1,7 @@
+import asyncio
+
 from server import database
-from server.constants import TargetType
+from server.constants import TargetType, strip_ic_markup, TRIAL_MINIGAME
 from server.exceptions import ClientError, ServerError, ArgumentError, AreaError
 
 from . import mod_only, command, Arg, tokens_str
@@ -24,6 +26,8 @@ __all__ = [
     "ooc_cmd_testimony_insert",
     "ooc_cmd_cs",
     "ooc_cmd_pta",
+    "ooc_cmd_topic",
+    "ooc_cmd_pta_reset",
     "ooc_cmd_concede",
     "ooc_cmd_minigame_start_song",
     "ooc_cmd_minigame_end_song",
@@ -307,17 +311,7 @@ def ooc_cmd_testimony_start(client, arg):
         raise ArgumentError(
             "You must provite a title! /testimony_start <title>."
         )
-    title = (
-        arg
-        .replace("~", "")
-        .replace("|", "")
-        .replace("`", "")
-        .replace("-", "")
-        .replace("=", "")
-        .replace("\n", "")
-        .replace("\\n", "")
-        .strip()
-    )
+    title = strip_ic_markup(arg)
     if len(title) < 1:
         raise ArgumentError(f"Title must contain at least 1 valid character! Given title was parsed into:\n{title}")
     client.area.testimony.clear()
@@ -485,6 +479,14 @@ def ooc_cmd_cs(client, id, pta):
     it will turn into a Scrum Debate (team vs team debate)
     with you joining the side *against* the <id>.
     Usage: /cs <id>
+
+    Minigame instructions:
+    - In-character OBJECTION!/COUNTER! joins the debate against the last speaker.
+    - You can target someone precisely using @name or @id in the message.
+    - HOLD IT!/CONCEDE! shout or /concede leaves the minigame.
+    - If you're outside the minigame, doing so begins a vote to end it.
+    - In Scrum Debate, object with no target or to yourself to swap sides.
+    - The initiator, a CM, GM or moderator can set the topic with /topic <text>.
     """
     if id is None:
         if (
@@ -510,9 +512,14 @@ def ooc_cmd_cs(client, id, pta):
                 blue.append(f"🔵{name} (Blue)")
             msg += "\n".join(blue)
             msg += f"\n⏲{int(client.area.minigame_time_left)} seconds left."
+            if client.area.minigame_topic:
+                msg += f"\n{TRIAL_MINIGAME.TOPIC_LABEL}: {client.area.minigame_topic}"
+            else:
+                msg += f"\n{TRIAL_MINIGAME.TOPIC_NOT_SET}"
+            msg += "\nUse /help cs for additional instructions."
             client.send_ooc(msg)
         else:
-            client.send_ooc("There is no minigame running right now.")
+            client.send_ooc(TRIAL_MINIGAME.NONE)
         return
     try:
         target = client.server.client_manager.get_targets(
@@ -523,22 +530,7 @@ def ooc_cmd_cs(client, id, pta):
     else:
         try:
             pta = pta == "1"
-            prev_mini = client.area.minigame
             client.area.start_debate(client, target, pta=pta)
-            if prev_mini != client.area.minigame:
-                us = f"[{client.id}] ~{client.showname}~"
-                them = f"[{target.id}] √{target.showname}√"
-                if client.area.minigame == "Scrum Debate":
-                    for cid in client.area.blue_team:
-                        if client.char_id == cid:
-                            us = f"[{client.id}] √{client.showname}√"
-                            them = f"[{target.id}] ~{target.showname}~"
-                            break
-                msg = f"~~}}}}`{client.area.minigame}!`\\n{us} objects to {them}!"
-                client.area.send_ic(
-                    msg=msg,
-                    showname="System",
-                )
         except AreaError as ex:
             raise ex
 
@@ -642,10 +634,50 @@ def ooc_cmd_minigame_concede_song(client, minigame, song):
     set_minigame_song(client, minigame, song, condition=2)
 
 
+@command(Arg("arg", rest=True, default="", help="new topic (blank shows current)"))
+def ooc_cmd_topic(client, arg):
+    """
+    Show or change the topic of the current trial minigame.
+    Only the original initiator, a CM, GM or moderator may change it.
+    Usage: /topic [text]
+    """
+    if client.area.minigame == "":
+        raise ClientError(TRIAL_MINIGAME.NONE)
+    if (
+        client.id != client.area.minigame_initiator_id
+        and client not in client.area.owners
+        and not client.is_mod
+    ):
+        raise ClientError("Only the initiator or a CM and above can set the minigame topic.")
+    if arg.strip() == "":
+        topic = client.area.minigame_topic or "not set yet!"
+        client.send_ooc(
+            f"\n{client.area.minigame}!\n{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}"
+            f"\n{TRIAL_MINIGAME.TOPIC_CHANGE_HELP}"
+        )
+        return
+    client.area.set_minigame_topic(arg)
+
+
+@mod_only(area_owners=True)
+@command()
+def ooc_cmd_pta_reset(client):
+    """
+    Reset the "one PTA start per trial" tracker for this area.
+    Usage: /pta_reset
+    """
+    client.area.pta_started_by.clear()
+    database.log_area("minigame.pta_reset", client, client.area)
+    client.area.broadcast_ooc(f"{client.showname} reset the PTA tracker.")
+
+
 @command(Arg("arg", default="", help="not-pta (internal)"))
 def ooc_cmd_concede(client, arg):
     """
-    Concede a trial minigame and withdraw from either team you're part of.
+    Concede a trial minigame.
+    In a Scrum Debate you leave the debate. In Cross Swords or Panic Talk Action
+    it ends the minigame. If you're not present in the minigame and concede, you
+    cast a vote to force-end it instead.
     Usage: /concede
     """
     if client.area.minigame != "":
@@ -655,14 +687,40 @@ def ooc_cmd_concede(client, arg):
                     "Current minigame is Panic Talk Action - not conceding this one."
                 )
                 return
-            # CM's end the minigame automatically using /concede
-            if client in client.area.owners:
+            # CM's and mods end the minigame automatically using /concede
+            if client in client.area.owners or client.is_mod:
                 client.area.end_minigame("Forcibly ended.")
                 client.area.broadcast_ooc(
                     "The minigame has been forcibly ended.")
                 return
-            if client.char_id not in client.area.blue_team and client.char_id not in client.area.red_team:
+            if (
+                client.area.minigame == "Panic Talk Action"
+                and client.id == client.area.minigame_target_id
+            ):
+                elapsed = (
+                    asyncio.get_running_loop().time()
+                    - client.area.minigame_started_at
+                )
+                if elapsed < client.area.panic_talk_action_concede_delay:
+                    wait = max(
+                        0,
+                        int(
+                            client.area.panic_talk_action_concede_delay - elapsed
+                        ),
+                    )
+                    client.send_ooc(
+                        "The PTA target cannot concede yet. "
+                        + TRIAL_MINIGAME.WAIT.format(wait=wait)
+                    )
+                    return
+            if (
+                client.char_id not in client.area.blue_team
+                and client.char_id not in client.area.red_team
+            ):
                 client.area.vote_end_minigame(client)
+                return
+            if client.area.minigame == "Scrum Debate":
+                client.area.leave_scrum_debate(client)
                 return
             client.area.start_debate(
                 client, client
@@ -670,7 +728,7 @@ def ooc_cmd_concede(client, arg):
         except AreaError as ex:
             raise ex
     else:
-        client.send_ooc("There is no minigame running right now.")
+        client.send_ooc(TRIAL_MINIGAME.NONE)
 
 
 @mod_only(hub_owners=True)

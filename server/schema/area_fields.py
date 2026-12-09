@@ -511,6 +511,7 @@ AREA_SCALAR_FIELDS = (
     "scrum_debate_song_start", "scrum_debate_song_end", "scrum_debate_song_concede",
     "panic_talk_action_song_start", "panic_talk_action_song_end",
     "panic_talk_action_song_concede",
+    "scrum_debate_delay", "panic_talk_action_concede_delay",
 )
 
 
@@ -549,6 +550,8 @@ AREA_FIELD_META = {
     "panic_talk_action_song_start": {"input": "text"},
     "panic_talk_action_song_end": {"input": "text"},
     "panic_talk_action_song_concede": {"input": "text"},
+    "scrum_debate_delay": {"input": "number"},
+    "panic_talk_action_concede_delay": {"input": "number"},
 }
 
 
@@ -669,6 +672,14 @@ AREA_WRITE_STRATEGIES = {
     "background_dark": _direct_set("background_dark"),
     "pos_dark": _direct_set("pos_dark"),
     "msg_delay": _direct_set("msg_delay", coerce=lambda v: _as_int(v, "msg_delay must be an integer.")),
+    "scrum_debate_delay": _direct_set(
+        "scrum_debate_delay",
+        coerce=lambda v: _as_int(v, "scrum_debate_delay must be an integer."),
+    ),
+    "panic_talk_action_concede_delay": _direct_set(
+        "panic_talk_action_concede_delay",
+        coerce=lambda v: _as_int(v, "panic_talk_action_concede_delay must be an integer."),
+    ),
 }
 
 
