@@ -2,7 +2,14 @@ from server import database
 from server import commands
 from server.evidence import EvidenceList
 from server.exceptions import ClientError, AreaError, ArgumentError, ServerError
-from server.constants import MusicEffect, ReportCardReason, derelative, censor
+from server.constants import (
+    MusicEffect,
+    ReportCardReason,
+    derelative,
+    censor,
+    strip_ic_markup,
+    TRIAL_MINIGAME,
+)
 from server.timer import Timer
 from server.script_runner import ScriptRunner, parse_demo_description
 from server.remote_client import RemoteClient
@@ -133,6 +140,10 @@ class Area:
         self.panic_talk_action_timer = 300
         # Cooldown in seconds, 300s = 5m
         self.minigame_cooldown = 300
+        # How long Cross Swords must run before it can become a Scrum Debate
+        self.scrum_debate_delay = 60
+        # How long the PTA target cannot concede for after the PTA starts
+        self.panic_talk_action_concede_delay = 60
         # Who's debating who
         self.red_team = set()
         self.blue_team = set()
@@ -144,6 +155,14 @@ class Area:
         self.minigame = ""
         # Minigame schedule
         self.minigame_schedule = None
+        # Minigame topic and original participants
+        self.minigame_topic = ""
+        self.minigame_initiator_id = None
+        self.minigame_target_id = None
+        self.minigame_started_at = 0.0
+        self.minigame_topic_warn_schedule = None
+        # Characters who already started a PTA during the current trial
+        self.pta_started_by = set()
         # /end
 
         self.old_muted = False
@@ -537,6 +556,10 @@ class Area:
             self.panic_talk_action_song_end = area["panic_talk_action_song_end"]
         if "panic_talk_action_song_concede" in area:
             self.panic_talk_action_song_concede = area["panic_talk_action_song_concede"]
+        if "scrum_debate_delay" in area:
+            self.scrum_debate_delay = area["scrum_debate_delay"]
+        if "panic_talk_action_concede_delay" in area:
+            self.panic_talk_action_concede_delay = area["panic_talk_action_concede_delay"]
         if "force_sneak" in area:
             self.force_sneak = area["force_sneak"]
         if "password" in area:
@@ -672,6 +695,8 @@ class Area:
         area["panic_talk_action_song_start"] = self.panic_talk_action_song_start
         area["panic_talk_action_song_end"] = self.panic_talk_action_song_end
         area["panic_talk_action_song_concede"] = self.panic_talk_action_song_concede
+        area["scrum_debate_delay"] = self.scrum_debate_delay
+        area["panic_talk_action_concede_delay"] = self.panic_talk_action_concede_delay
         area["force_sneak"] = self.force_sneak
         area["password"] = self.password
         area["dark"] = self.dark
@@ -1146,6 +1171,14 @@ class Area:
             return
 
         adding = msg.strip() != "" and self.recording and client is not None
+        if (
+            client is not None
+            and self.minigame != ""
+            and self.minigame_topic == ""
+            and client.id == self.minigame_initiator_id
+            and msg.strip() != ""
+        ):
+            self.set_minigame_topic(msg.strip())
         if client and len(self.testimony) > 0:
             if msg.startswith("++") or msg.startswith("`") or color == 1:
                 if len(self.testimony) >= 30:
@@ -1169,8 +1202,14 @@ class Area:
                     target = target.lower()
                     if target != "":
                         for t in self.clients:
-                            # Ignore ourselves
-                            if t == client:
+                            # Ignore ourselves unless self-objecting in Scrum Debate
+                            if t == client and not (
+                                self.minigame == "Scrum Debate"
+                                and (
+                                    client.char_id in self.red_team
+                                    or client.char_id in self.blue_team
+                                )
+                            ):
                                 continue
                             # We're @num so we're trying to grab a Client ID, don't do shownames
                             if target.strip().isnumeric():
@@ -1185,16 +1224,81 @@ class Area:
                                 opponent = t
 
                     old_minigame = self.minigame
+                    shout_topic = (
+                        self._clean_minigame_topic(msg)
+                        if old_minigame == ""
+                        else ""
+                    )
 
                     # Minigame with an opponent
                     if opponent is not None and shout in ["2", "3"]:
-                        self.start_debate(client, opponent, shout == "3")
+                        self.start_debate(
+                            client, opponent, shout == "3", topic=shout_topic
+                        )
                     # Concede
                     elif shout == "1" and self.minigame != "":
                         commands.ooc_cmd_concede(client, "")
+                    # No target: SD participants swap sides; otherwise
+                    # OBJECTION joins/objects to last speaker; TAKE THAT starts PTA
+                    elif target == "" and (
+                        (
+                            shout in ["2", "3"]
+                            and self.minigame == "Scrum Debate"
+                            and (
+                                client.char_id in self.red_team
+                                or client.char_id in self.blue_team
+                            )
+                        )
+                        or (
+                            shout == "2"
+                            and self.minigame in ["", "Cross Swords", "Scrum Debate"]
+                            and client.char_id not in self.red_team
+                            and client.char_id not in self.blue_team
+                        )
+                        or (shout == "3" and self.minigame == "")
+                    ):
+                        if (
+                            self.minigame == "Scrum Debate"
+                            and (
+                                client.char_id in self.red_team
+                                or client.char_id in self.blue_team
+                            )
+                        ):
+                            # Object to yourself to swap sides
+                            self.start_debate(client, client)
+                        else:
+                            last_cid = (
+                                self.last_ic_message[8]
+                                if self.last_ic_message
+                                else -1
+                            )
+                            last_speaker = next(
+                                (
+                                    c
+                                    for c in self.clients
+                                    if c.char_id == last_cid
+                                    and c != client
+                                    and not c.hidden
+                                    and not c.is_remote_client
+                                    and (
+                                        self.minigame == ""
+                                        or c.char_id in self.red_team
+                                        or c.char_id in self.blue_team
+                                    )
+                                ),
+                                None,
+                            )
+                            if last_speaker is None:
+                                raise AreaError(TRIAL_MINIGAME.NO_RECENT_SPEAKER)
+                            self.start_debate(
+                                client,
+                                last_speaker,
+                                pta=shout == "3",
+                                topic=shout_topic,
+                            )
                     # Shouter provided target but no opponent was found
                     elif target != "" or self.minigame in ["Cross Swords", "Scrum Debate"]:
-                        raise AreaError("Interjection minigame - target not found!")
+                        raise AreaError(TRIAL_MINIGAME.TARGET_NOT_FOUND)
 
                     # Minigame didn't swap as a result of this shout, don't display the shout
                     if self.minigame != "" and self.minigame == old_minigame:
@@ -2241,9 +2345,79 @@ class Area:
             return 0
         return self.minigame_schedule.when() - asyncio.get_running_loop().time()
 
+    def _clean_minigame_topic(self, text):
+        """Strip shout targets and IC markup from a topic."""
+        text = " ".join(word for word in text.split() if not word.startswith("@"))
+        return strip_ic_markup(text)
+
+    def _cancel_minigame_topic_warn(self):
+        if self.minigame_topic_warn_schedule:
+            self.minigame_topic_warn_schedule.cancel()
+            self.minigame_topic_warn_schedule = None
+
+    def _warn_minigame_topic(self, minigame):
+        self.minigame_topic_warn_schedule = None
+        if self.minigame != minigame or self.minigame_topic != "":
+            return
+        self.broadcast_ooc(TRIAL_MINIGAME.TOPIC_REMINDER)
+
+    def _schedule_minigame_topic_warn(self):
+        self._cancel_minigame_topic_warn()
+        if self.minigame and self.minigame_topic == "":
+            minigame = self.minigame
+            self.minigame_topic_warn_schedule = asyncio.get_running_loop().call_later(
+                60, lambda: self._warn_minigame_topic(minigame)
+            )
+
+    def set_minigame_topic(self, topic):
+        if self.minigame == "":
+            raise AreaError(TRIAL_MINIGAME.NONE)
+        topic = topic.strip()
+        if topic == "":
+            raise AreaError("Topic cannot be empty.")
+        self.minigame_topic = topic
+        self._cancel_minigame_topic_warn()
+        self.broadcast_ooc(f"{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}")
+        self.send_ic(
+            msg=f"~~}}}}`{TRIAL_MINIGAME.TOPIC_LABEL}!`\\n{topic}",
+            showname="",
+        )
+
+    def leave_scrum_debate(self, client):
+        """Remove a client from Scrum Debate. The debate ends if a team empties
+        or if both original participants have left."""
+        if self.minigame != "Scrum Debate":
+            return
+        self.red_team.discard(client.char_id)
+        self.blue_team.discard(client.char_id)
+        self.invite_list.discard(client.id)
+        if client.id == self.minigame_initiator_id:
+            self.minigame_initiator_id = None
+        if client.id == self.minigame_target_id:
+            self.minigame_target_id = None
+        self.broadcast_ooc(
+            f"[{client.id}] {client.showname} left the Scrum Debate!"
+        )
+        database.log_area(
+            "minigame.sd",
+            client,
+            self,
+            message=f"{client.showname} left the Scrum Debate.",
+        )
+        if self.minigame_initiator_id is None and self.minigame_target_id is None:
+            self.end_minigame("Original initiator and target ended the debate.")
+            return
+        if len(self.blue_team) <= 0:
+            self.broadcast_ooc(TRIAL_MINIGAME.BLUE_CONCEDED)
+            self.end_minigame("√Blue√ team conceded!")
+        elif len(self.red_team) <= 0:
+            self.broadcast_ooc(TRIAL_MINIGAME.RED_CONCEDED)
+            self.end_minigame("~Red~ team conceded!")
+
     def end_minigame(self, reason=""):
         if self.minigame_schedule:
             self.minigame_schedule.cancel()
+        self._cancel_minigame_topic_warn()
 
         self.muted = self.old_muted
         self.invite_list = self.old_invite_list
@@ -2251,10 +2425,15 @@ class Area:
         self.blue_team.clear()
         self.votes_cast.clear()
         self.send_timer_set_time(2, None)
-        self.send_ic(
-            msg=f"~~}}}}`{self.minigame} END!`\\n{reason}",
-            showname="System",
-        )
+        topic = self.minigame_topic
+        end_msg = f"~~}}}}`{self.minigame} END!`\\n{reason}"
+        if topic:
+            end_msg += f"\\n{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}"
+        self.send_ic(msg=end_msg, showname="", anim="misc/blank", pos="wit")
+        if topic:
+            self.broadcast_ooc(
+                f"{self.minigame} END!\n{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}"
+            )
         song = ""
         if "concede" in reason.lower() or "forcibly" in reason.lower():
             if self.minigame == "Scrum Debate":
@@ -2285,10 +2464,14 @@ class Area:
                 0,
             )
         self.minigame = ""
+        self.minigame_topic = ""
+        self.minigame_initiator_id = None
+        self.minigame_target_id = None
+        self.minigame_started_at = 0.0
 
     def vote_end_minigame(self, client):
         if client.area.minigame == "":
-            client.send_ooc("There is no minigame running right now.")
+            client.send_ooc(TRIAL_MINIGAME.NONE)
             return
 
         valid_voters = [
@@ -2319,15 +2502,17 @@ class Area:
 
         self.broadcast_ooc(info)
 
-    def start_debate(self, client, target, pta=False):
-        if (client.char_id in self.red_team and target.char_id in self.blue_team) or (
-            client.char_id in self.blue_team and target.char_id in self.red_team
+    def start_debate(self, client, target, pta=False, topic=""):
+        if self.minigame != "Scrum Debate" and (
+            (client.char_id in self.red_team and target.char_id in self.blue_team)
+            or (client.char_id in self.blue_team and target.char_id in self.red_team)
         ):
             raise AreaError("Target is already on the opposing team!")
 
         song = ""
         if self.minigame == "Scrum Debate":
-            if pta:
+            # Objecting to yourself swaps sides, even with a PTA shout.
+            if pta and target != client:
                 raise AreaError("You cannot PTA during a Scrum Debate!")
             if target.char_id in self.red_team:
                 self.red_team.discard(client.char_id)
@@ -2340,14 +2525,14 @@ class Area:
                 self.invite_list.add(client.id)
                 team = "🔴red"
             else:
-                raise AreaError("Target is not part of the minigame!")
+                raise AreaError(TRIAL_MINIGAME.TARGET_NOT_PART)
 
             if len(self.blue_team) <= 0:
-                self.broadcast_ooc("🔵Blue team conceded!")
+                self.broadcast_ooc(TRIAL_MINIGAME.BLUE_CONCEDED)
                 self.end_minigame("√Blue√ team conceded!")
                 return
             elif len(self.red_team) <= 0:
-                self.broadcast_ooc("🔴Red team conceded!")
+                self.broadcast_ooc(TRIAL_MINIGAME.RED_CONCEDED)
                 self.end_minigame("~Red~ team conceded!")
                 return
             self.broadcast_ooc(f"[{client.id}] {client.showname} is now part of the {team} team!")
@@ -2366,6 +2551,13 @@ class Area:
                 return
             if not self.can_scrum_debate:
                 raise AreaError("You may not scrum debate in this area!")
+            elapsed = asyncio.get_running_loop().time() - self.minigame_started_at
+            if elapsed < self.scrum_debate_delay:
+                wait = max(0, self.scrum_debate_delay - int(elapsed))
+                raise AreaError(
+                    "Scrum Debate cannot start yet. "
+                    + TRIAL_MINIGAME.WAIT.format(wait=wait)
+                )
             if target.char_id in self.red_team:
                 self.red_team.discard(client.char_id)
                 self.blue_team.add(client.char_id)
@@ -2377,10 +2569,11 @@ class Area:
                 self.invite_list.add(client.id)
                 team = "🔴red"
             else:
-                raise AreaError("Target is not part of the minigame!")
+                raise AreaError(TRIAL_MINIGAME.TARGET_NOT_PART)
             timeleft = self.minigame_schedule.when() - asyncio.get_running_loop().time()
             self.minigame_schedule.cancel()
             self.minigame = "Scrum Debate"
+            self._schedule_minigame_topic_warn()
             timer = timeleft + self.scrum_debate_added_time
             self.broadcast_ooc(f"[{client.id}] {client.showname} is now part of the {team} team!")
             database.log_area(
@@ -2398,6 +2591,8 @@ class Area:
                 raise AreaError("You may not PTA in this area!")
             if client == target:
                 raise AreaError("You cannot initiate a minigame against yourself!")
+            if pta and client.char_id in self.pta_started_by:
+                raise AreaError(TRIAL_MINIGAME.ALREADY_PTA)
             self.old_invite_list = self.invite_list
             self.old_muted = self.muted
 
@@ -2412,8 +2607,13 @@ class Area:
             self.blue_team.add(target.char_id)
 
             self.votes_cast.clear()
+            self.minigame_topic = topic
+            self.minigame_initiator_id = client.id
+            self.minigame_target_id = target.id
+            self.minigame_started_at = asyncio.get_running_loop().time()
             if pta:
                 self.minigame = "Panic Talk Action"
+                self.pta_started_by.add(client.char_id)
                 timer = self.panic_talk_action_timer
                 database.log_area(
                     "minigame.pta",
@@ -2439,7 +2639,7 @@ class Area:
                 self.broadcast_ooc(f"[{client.id}] {client.showname} conceded!")
                 self.end_minigame(f"[{client.id}] {client.showname} conceded!")
                 return
-            raise AreaError(f"{self.minigame} is happening! You cannot interrupt it.")
+            raise AreaError(f"{self.minigame} is happening! You cannot interrupt it.\nIf you want to end it, use the 🗯️HOLD IT!/🗯️CONCEDE! shout or the /concede command instead.")
 
         timer = max(5, int(timer))
         # Timer ID 2 is used, start it
@@ -2447,6 +2647,7 @@ class Area:
         self.minigame_schedule = asyncio.get_running_loop().call_later(
             timer, lambda: self.end_minigame("Timer expired!")
         )
+        self._schedule_minigame_topic_warn()
 
         us = f"🔴[{client.id}] {client.showname} (Red)"
         them = f"🔵[{target.id}] {target.showname} (Blue)"
@@ -2455,8 +2656,24 @@ class Area:
                 us = f"🔵[{client.id}] {client.showname} (Blue)"
                 them = f"🔴[{target.id}] {target.showname} (Red)"
                 break
-        self.broadcast_ooc(
-            f"❗{self.minigame}❗\n{us} objects to {them}!\n⏲You have {timer} seconds.\n/cs <id> to join the debate against target ID."
+        msg = f"❗{self.minigame}❗\n{us} objects to {them}!"
+        msg += f"\n⏲You have {timer} seconds."
+        if self.minigame_topic:
+            msg += f"\n{TRIAL_MINIGAME.TOPIC_LABEL}: {self.minigame_topic}"
+        else:
+            msg += f"\n{TRIAL_MINIGAME.TOPIC_NOT_SET}"
+        msg += f"\n{TRIAL_MINIGAME.TOPIC_CHANGE_HELP}"
+        msg += "\nUse /help cs for additional instructions."
+
+        self.broadcast_ooc(msg)
+        self.send_ic(
+            msg=f"~~}}}}}}`{self.minigame}!`\\n{us} objects to {them}!"
+            + (
+                f"\\nTOPIC: {self.minigame_topic}"
+                if self.minigame_topic
+                else f"\\n{TRIAL_MINIGAME.TOPIC_NOT_SET_IC}"
+            ),
+            showname="",
         )
 
         # Play the song if it's not blank
