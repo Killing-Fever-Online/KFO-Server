@@ -2429,7 +2429,7 @@ class Area:
         end_msg = f"~~}}}}`{self.minigame} END!`\\n{reason}"
         if topic:
             end_msg += f"\\n{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}"
-        self.send_ic(msg=end_msg, showname="", anim="misc/blank", pos="full")
+        self.send_ic(msg=end_msg, showname="", anim="misc/blank", pos="wit")
         if topic:
             self.broadcast_ooc(
                 f"{self.minigame} END!\n{TRIAL_MINIGAME.TOPIC_LABEL}: {topic}"
