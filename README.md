@@ -81,6 +81,30 @@ To view the docs on your own computer, do these two things:
 
 That's it - you can read the site just like it would appear online. The rest is handled by the github workflow file.
 
+## Network layer (aolib)
+
+Every AO2 packet is encoded and decoded by [aolib](https://github.com/AttorneyOnline/aolib); the
+server has no hand-rolled packet framing left. Both wire forms are supported, and a client that
+speaks JSON is switched over automatically on its first `{` frame.
+
+* **Typed sends.** Build a packet dict and hand it to the client/area/server broadcast helpers:
+  `client.send_packet("HP", {"bar": "defense", "value": 5})`,
+  `area.send_packet(...)`, `area.send_owner_packet(...)`,
+  `area_manager.send_broadcast_packet(client, ...)`, `server.send_all_packet(..., pred=...)`.
+  IC and backgrounds go through `client.send_ms(packet, **extras)` and `client.send_bn(...)`.
+* **KFO extensions.** Headers outside the AO2 spec (TT, MM, GM, TOD, CU, SD, LP, JSN, timers, ...)
+  are registered in `server/network/packets.py`; KFO fields the spec cannot express (MS
+  `third_charid`/`video`, BN `overlay`/`mode`, PU update types 4-7, names-only SC) are carried as
+  packet extras or widened schemas. MS colours are unbound, as in 2.8+ clients: raw indices pass
+  through instead of being clamped to the theme palette.
+* **Wire conformance.** `tests/conformance/vectors.json` pins the golden FantaCode and JSON bytes of
+  every packet the server can emit; `tests/test_wire_conformance.py` decodes them back and fails if a
+  newly emitted header has no vector. Regenerate vectors only for an intentional protocol change:
+  `python scripts/generate_wire_vectors.py`.
+* **Demo scripts** still pass positional packet slots (`MS#...#%`) because their authors write raw
+  frames; `packets.from_positional` is the only surviving positional parser and is confined to that
+  path.
+
 ## Pro Tips
 
 * To keep the server running even if your login shell is closed, use a multiplexer, such as screen or tmux.
