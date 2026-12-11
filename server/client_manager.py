@@ -287,6 +287,24 @@ class ClientManager:
             self.send_command("KK", "An internal server error occurred. Please reconnect.")
             self.disconnect()
 
+        def send_ms(self, packet, **extras):
+            """Send MS; KFO's triplex/video slots extend the Fanta frame."""
+            merged = {**packets.MS_EXTRAS, **extras}
+            if self.ao.json_mode:
+                self.ao.send.MS({**packet, "$extras": merged})
+                return
+            wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
+            self._write_wire(packets.extend_fanta(wire, *merged.values()))
+
+        def send_bn(self, background, position="", overlay="", mode=1):
+            """Send BN; KFO's overlay/mode slots extend the Fanta frame."""
+            packet = {"background": background, "position": position}
+            if self.ao.json_mode:
+                self.ao.send.BN({**packet, "$extras": {"overlay": overlay, "mode": mode}})
+                return
+            wire = aolib.wire.encode(aolib.wire.s2c_schemas["BN"], packet, "fanta")
+            self._write_wire(packets.extend_fanta(wire, overlay, mode))
+
         def send_raw_message(self, msg):
             """
             Send a raw packet over TCP.
@@ -374,114 +392,6 @@ class ClientManager:
                         return
                     if channel in [0, 1]:
                         self.playing_audio[channel] = args[0]
-                # IC Message packet
-                if command == "MS":
-                    # The pos is blank, we're using last pos.
-                    if args[5] == "":
-                        lst = list(args)
-                        if self.area.last_ic_message is not None:
-                            # Set the pos to last message's pos
-                            lst[5] = self.area.last_ic_message[5]
-                        else:
-                            # Set the pos to the 0th pos-lock
-                            if len(self.area.pos_lock) > 0:
-                                lst[5] = self.area.pos_lock[0]
-                        args = tuple(lst)
-                    for evi_num in range(len(self.evi_list)):
-                        if self.evi_list[evi_num] == args[11]:
-                            lst = list(args)
-                            lst[11] = evi_num
-                            args = tuple(lst)
-                            break
-                    # If we have someone using the DRO Client
-                    if self.software == "DRO":
-                        anim = args[3]
-                        hide_char = 0
-                        # We are blankposting.
-                        if self.blankpost or derelative(anim) == "misc/blank":
-                            hide_char = 1
-                        # We're narrating, or we're hidden in some evidence.
-                        if anim == "" or self.narrator or self.hidden_in is not None:
-                            hide_char = 1
-
-                        # On KFO, self_offset can be set even without a pairing partner
-                        charid_pair = "-1"
-                        if len(args) > 16 and args[16]:
-                            charid_pair = str(args[16])
-                        self_offset_x = 0
-                        self_offset_y = 0
-                        if len(args) > 19 and args[19]:
-                            offset = str(args[19]).replace('<and>', '&').split('&')
-                            self_offset_x = offset[0]
-                            if len(offset) > 1:
-                                self_offset_y = offset[1]
-                        offset_pair_x = 0
-                        offset_pair_y = 0
-                        if len(args) > 20 and args[20]:
-                            offset = str(args[20]).replace('<and>', '&').split('&')
-                            offset_pair_x = offset[0]
-                            if len(offset) > 1:
-                                offset_pair_y = offset[1]
-
-                        self_offset_x_dro = 500
-                        if self_offset_x:
-                            self_offset_x_dro = int((float(self_offset_x) / 100) * 960 + 480) # offset_pair
-                        # self_offset_y_dro = 0
-                        # if self_offset_y:
-                        #     self_offset_y_dro = int((float(self_offset_y) / 100) * 960 + 480) # offset_pair
-                        # Pair data detected!
-                        if (charid_pair and charid_pair != "-1") or (self_offset_x and self_offset_x != "0"):
-                            pair_jsn_packet = {}
-                            pair_jsn_packet['packet'] = 'pair_data'
-                            pair_jsn_packet['data'] = {}
-                            other_emote = ""
-                            other_folder = ""
-                            other_flip = False
-                            if len(args) > 17:
-                                other_folder = args[17]
-                            if len(args) > 18:
-                                other_emote = args[18]
-                            if len(args) > 21:
-                                other_flip = bool(int(args[21]))
-                            pair_jsn_packet['data']['character'] = other_folder
-                            pair_jsn_packet['data']['last_sprite'] = other_emote
-                            pair_jsn_packet['data']['flipped'] = other_flip
-                            
-                            # no y offset is supported and on DRO Client, the pairing offsets are measured in pixels rather than percentage
-                            offset_pair_x_dro = 500
-                            if offset_pair_x:
-                                offset_pair_x_dro = int((float(offset_pair_x) / 100) * 960 + 480) # other_offset
-                            pair_jsn_packet['data']['self_offset'] = self_offset_x_dro
-                            pair_jsn_packet['data']['offset_pair'] = offset_pair_x_dro
-                            
-                            # Send the result!
-                            json_data = json.dumps(pair_jsn_packet)
-                            self.send_command('JSN', json_data)
-                        # No pair :(
-                        else:
-                            pair_jsn_packet = {}
-                            pair_jsn_packet['packet'] = 'pair'
-                            pair_jsn_packet['data'] = {}
-                            pair_jsn_packet['data']['pair_left'] = -1
-                            pair_jsn_packet['data']['pair_right'] = -1
-                            pair_jsn_packet['data']['offset_left'] = 0
-                            pair_jsn_packet['data']['offset_right'] = 0
-                            json_data = json.dumps(pair_jsn_packet)
-                            self.send_command('JSN', json_data)
-                        # Now, modify the packet
-                        lst = list(args)
-                        # make sure to pad the list out
-                        for n in range(len(args), 22):
-                            # append with 0s we're gonna replace anyway
-                            lst.append(0)
-                        lst[16] = ""  # No video support :(
-                        lst[17] = hide_char # hide character if we're blankposting or narrating
-                        lst[18] = -1  # would be target id, but we dunno who
-                        lst[19] = self_offset_x_dro  # offset_h
-                        lst[20] = 0  # offset_v
-                        lst[21] = 1000  # offset_s
-                        args = tuple(lst)
-                        # Packet modified!
             command, *args = encode_ao_packet([command] + list(args))
             message = f"{command}#"
             for arg in args:

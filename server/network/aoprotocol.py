@@ -1,6 +1,7 @@
 from .. import commands
 from server.constants import dezalgo, censor, contains_URL, derelative, BroadcastType, strip_ic_markup
 from server.exceptions import ClientError, AreaError, ArgumentError, ServerError
+from server.network import packets
 from server import database
 import time
 import arrow
@@ -1046,8 +1047,8 @@ class AOProtocol(asyncio.Protocol):
             and not (self.client in self.client.area.owners)
             and text.strip() != ""
             and self.client.area.last_ic_message is not None
-            and cid == self.client.area.last_ic_message[8]
-            and text == self.client.area.last_ic_message[4]
+            and cid == self.client.area.last_ic_message["char_id"]
+            and text == self.client.area.last_ic_message["message"]
         ):
             self.client.send_ooc(
                 "Your message is a repeat of the last one, don't spam!"
@@ -1361,52 +1362,30 @@ class AOProtocol(asyncio.Protocol):
                     whisper_clients.append(client)
 
         broadcast_packet = None
+        broadcast_extras = {}
         if (target_players and len(target_players) > 0) or len(target_area) > 0:
-            broadcast_packet = [
-                msg_type,
-                pre,
-                folder,
-                anim,
-                msg,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                self.client.evi_list[evidence],
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                other_folder,
-                other_emote,
-                offset_pair,
-                other_offset,
-                other_flip,
-                nonint_pre,
-                sfx_looping,
-                screenshake,
-                frames_shake,
-                frames_realization,
-                frames_sfx,
-                additive,
-                effect,
-                third_charid,
-                third_folder,
-                third_emote,
-                third_offset,
-                third_flip,
-                video,
-            ]
+            broadcast_packet = packets.ms_packet(
+                msg_type, pre, folder, anim, msg, pos, sfx, emote_mod, cid, sfx_delay,
+                button, self.client.evi_list[evidence], flip, ding, color, showname,
+                charid_pair, other_folder, other_emote, offset_pair, other_offset,
+                other_flip, nonint_pre, sfx_looping, screenshake, frames_shake,
+                frames_realization, frames_sfx, additive, effect,
+            )
+            broadcast_extras = {
+                "third_charid": third_charid,
+                "third_folder": third_folder,
+                "third_emote": third_emote,
+                "third_offset": third_offset,
+                "third_flip": third_flip,
+                "video": video,
+            }
 
         if target_players is not None and len(target_players) > 0:
             for c in target_players:
-                c.send_command("MS", *broadcast_packet)
+                c.send_ms(broadcast_packet, **broadcast_extras)
             a_list = ", ".join([str(c.id) for c in target_players])
             # send the message to ourselves as well to verify it's broadcast
-            self.client.send_command("MS", *broadcast_packet)
+            self.client.send_ms(broadcast_packet, **broadcast_extras)
             self.client.send_ooc(f"Broadcasting to players {a_list}")
             return
 
@@ -1419,10 +1398,10 @@ class AOProtocol(asyncio.Protocol):
                     # Additive only works on same-char messages
                     if additive and (
                         a.last_ic_message is None
-                        or cid != a.last_ic_message[8]
+                        or cid != a.last_ic_message["char_id"]
                         or (
-                            a.last_ic_message[4].strip() == ""
-                            and a.last_ic_message[28] != 1
+                            a.last_ic_message["message"].strip() == ""
+                            and a.last_ic_message["additive"] is False
                         )
                     ):
                         additive = 0
@@ -1431,58 +1410,23 @@ class AOProtocol(asyncio.Protocol):
                     if a.last_ic_message is not None and (
                         anim == "" or
                         len(a.pos_lock) <= 0
-                        or a.last_ic_message[5] not in a.pos_lock
+                        or a.last_ic_message["side"] not in a.pos_lock
                     ):
                         # Use the same pos
-                        tempos = a.last_ic_message[5]
+                        tempos = a.last_ic_message["side"]
                         # Use the same desk mod
-                        tempdeskmod = a.last_ic_message[0]
-                    broadcast_packet[0] = tempdeskmod  # desk mod
-                    broadcast_packet[5] = tempos  # pos
-                    broadcast_packet[28] = add  # additive
-                    a.send_command("MS", *broadcast_packet)
+                        tempdeskmod = a.last_ic_message["desk_modifier"]
+                    broadcast_packet["desk_modifier"] = packets.desk_modifier(tempdeskmod)  # desk mod
+                    broadcast_packet["side"] = tempos  # pos
+                    broadcast_packet["additive"] = bool(add)  # additive
+                    a.send_ms(broadcast_packet, **broadcast_extras)
                 a_list = ", ".join([str(a.id) for a in target_area])
                 if not (self.client.area in target_area):
                     if msg == "":
                         msg = " "
-                    self.client.send_command(
-                        "MS",
-                        msg_type,
-                        pre,
-                        folder,
-                        anim,
-                        "}}}[" + a_list + "] {{{" + msg,
-                        pos,
-                        sfx,
-                        emote_mod,
-                        cid,
-                        sfx_delay,
-                        button,
-                        self.client.evi_list[evidence],
-                        flip,
-                        ding,
-                        color,
-                        showname,
-                        charid_pair,
-                        other_folder,
-                        other_emote,
-                        offset_pair,
-                        other_offset,
-                        other_flip,
-                        nonint_pre,
-                        sfx_looping,
-                        screenshake,
-                        frames_shake,
-                        frames_realization,
-                        frames_sfx,
-                        add,
-                        effect,
-                        third_charid,
-                        third_folder,
-                        third_emote,
-                        third_offset,
-                        third_flip,
-                        video,
+                    self.client.send_ms(
+                        {**broadcast_packet, "message": "}}}[" + a_list + "] {{" + msg, "additive": bool(add)},
+                        **broadcast_extras,
                     )
                 self.client.send_ooc(f"Broadcasting to areas {a_list}")
             except (AreaError, ValueError):
@@ -1500,7 +1444,7 @@ class AOProtocol(asyncio.Protocol):
             if (
                 text.strip() != ""
                 or self.client.area.last_ic_message is None
-                or self.client.area.last_ic_message[4].strip() != ""
+                or self.client.area.last_ic_message["message"].strip() != ""
             ):
                 # Discord Bridgebot
                 if (
@@ -1619,10 +1563,10 @@ class AOProtocol(asyncio.Protocol):
         # Additive only works on same-char messages
         if additive and (
             self.client.area.last_ic_message is None
-            or cid != self.client.area.last_ic_message[8]
+            or cid != self.client.area.last_ic_message["char_id"]
             or (
-                self.client.area.last_ic_message[4].strip() == ""
-                and self.client.area.last_ic_message[28] != 1
+                self.client.area.last_ic_message["message"].strip() == ""
+                and self.client.area.last_ic_message["additive"] is False
             )
         ):
             additive = 0
@@ -1667,51 +1611,19 @@ class AOProtocol(asyncio.Protocol):
             third_flip=third_flip,
             video=video,
         )
-        self.client.area.send_owner_ic(
-            self.client.area.background,
-            "MS",
-            msg_type,
-            pre,
-            folder,
-            anim,
-            "}}}[" + str(self.client.area.id) + "] {{{" + msg,
-            pos,
-            sfx,
-            emote_mod,
-            cid,
-            sfx_delay,
-            button,
-            evidence,
-            flip,
-            ding,
-            color,
-            showname,
-            charid_pair,
-            other_folder,
-            other_emote,
-            offset_pair,
-            other_offset,
-            other_flip,
-            nonint_pre,
-            sfx_looping,
-            screenshake,
-            frames_shake,
-            frames_realization,
-            frames_sfx,
-            additive,
-            effect,
-            third_charid,
-            third_folder,
-            third_emote,
-            third_offset,
-            third_flip,
-            video,
+        owner_packet = packets.ms_packet(
+            msg_type, pre, folder, anim, "}}}[" + str(self.client.area.id) + "] {{{" + msg,
+            pos, sfx, emote_mod, cid, sfx_delay, button, evidence, flip, ding, color,
+            showname, charid_pair, other_folder, other_emote, offset_pair, other_offset,
+            other_flip, nonint_pre, sfx_looping, screenshake, frames_shake,
+            frames_realization, frames_sfx, additive, effect,
         )
+        self.client.area.send_owner_ic(self.client.area.background, owner_packet, broadcast_extras)
 
         # DRO client support
         if self.client.software == "DRO":
             # send it back to the client
-            self.client.send_command("ackMS")
+            self.client.ao.send_custom("ackMS", {})
         
         # Broadcast our presence if our showname changed or if we spoke while sneaking
         if old_showname != self.client.showname or self.client.sneaking:
@@ -2008,16 +1920,16 @@ class AOProtocol(asyncio.Protocol):
                 return
 
         if len(args) == 1:
-            self.client.area.send_command("RT", args[0])
+            self.client.area.send_rt(*packets.rt_args(args[0]))
         elif len(args) == 2:
-            self.client.area.send_command("RT", args[0], args[1])
+            self.client.area.send_rt(*packets.rt_args(args[0], args[1]))
         self.client.area.add_to_judgelog(self.client, f"used {sign}")
         database.log_area("wtce", self.client, self.client.area, message=sign)
 
         if self.client in self.client.area.owners:
             if self.client.area.last_ic_message is not None and sign == "WT":
                 # remove centering chars and strip space chars as well as any coloring
-                msg = strip_ic_markup(self.client.area.last_ic_message[4])
+                msg = strip_ic_markup(self.client.area.last_ic_message["message"])
                 # actual title possible lol!
                 if len(msg) > 0:
                     self.client.area.testimony.clear()
@@ -2028,25 +1940,18 @@ class AOProtocol(asyncio.Protocol):
                         f'- {self.client.area.testimony_title} -\nTestimony recording started! All new messages will be recorded as testimony lines. Say "End" to stop recording.'
                     )
 
-                    statement = self.client.area.last_ic_message
-                    lst = list(statement)
-                    # See if the testimony is supposed to end here.
-
+                    statement = dict(self.client.area.last_ic_message)
                     # Center it and make it speedy
-                    lst[4] = f'~~}}}}\\n- {self.client.area.testimony_title} -'
-
+                    statement["message"] = f'~~}}}}\\n- {self.client.area.testimony_title} -'
                     # Make it orange
-                    lst[14] = 3
-
+                    statement["text_color"] = "orange"
                     # Blank out the showname
-                    lst[15] = " "
-
-                    statement = tuple(lst)
-                    targets = self.client.area.clients
-                    for c in targets:
+                    statement["showname"] = " "
+                    packet, extras = packets.ms_split(statement)
+                    for c in self.client.area.clients:
                         # Blinded clients still receive IC (darkness handles visuals).
                         # Ignore those losers with listenpos for testimony
-                        c.send_command("MS", *statement)
+                        c.send_ms(packet, **extras)
                     return
             if sign == "CE":
                 if self.client.area.recording:
@@ -2055,25 +1960,18 @@ class AOProtocol(asyncio.Protocol):
                         "Testimony recording stopped!")
                 # Display the testimony title
                 if len(self.client.area.testimony) > 0:
-                    statement = self.client.area.testimony[0]
-                    lst = list(statement)
-                    # See if the testimony is supposed to end here.
-
+                    statement = dict(self.client.area.testimony[0])
                     # Center it and make it speedy
-                    lst[4] = f'~~}}}}\\n- {self.client.area.testimony_title} -'
-
+                    statement["message"] = f'~~}}}}\\n- {self.client.area.testimony_title} -'
                     # Make it orange
-                    lst[14] = 3
-
+                    statement["text_color"] = "orange"
                     # Blank out the showname
-                    lst[15] = " "
-
-                    statement = tuple(lst)
-                    targets = self.client.area.clients
-                    for c in targets:
+                    statement["showname"] = " "
+                    packet, extras = packets.ms_split(statement)
+                    for c in self.client.area.clients:
                         # Blinded clients still receive IC (darkness handles visuals).
                         # Ignore those losers with listenpos for testimony
-                        c.send_command("MS", *statement)
+                        c.send_ms(packet, **extras)
 
     def net_cmd_hp(self, args):
         """Sets the penalty bar.

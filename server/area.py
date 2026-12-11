@@ -10,6 +10,7 @@ from server.constants import (
     strip_ic_markup,
     TRIAL_MINIGAME,
 )
+from server.network import packets
 from server.timer import Timer
 from server.script_runner import ScriptRunner, parse_demo_description
 from server.remote_client import RemoteClient
@@ -1003,24 +1004,47 @@ class Area:
             if c.remote_listen == 3 or (cmd == "CT" and c.remote_listen == 2) or (cmd == "MS" and c.remote_listen == 1):
                 c.send_command(cmd, *args)
 
-    def send_owner_ic(self, bg, cmd, *args):
+    def send_owner_ic(self, bg, packet, extras=None):
         """
         Send an IC message to all owners of the area
         that are not currently in the area, with the specified bg.
         """
+        extras = extras or {}
         for c in self.owners:
             if c in self.clients:
                 continue
-            if c.remote_listen == 3 or (cmd == "MS" and c.remote_listen == 1):
+            if c.remote_listen in (1, 3):
                 # Make sure the correct listen BG displays
                 if c.area.background != bg:
-                    c.send_command("BN", bg, "", "", 0)
-                c.send_command(cmd, *args)
+                    c.send_bn(bg, "", "", 0)
+                c.send_ms(packet, **extras)
 
     def send_timer_set_time(self, timer_id=None, new_time=None, start=False):
         """Broadcast a timer to all clients in this area."""
         for c in self.clients:
             c.send_timer_set_time(timer_id, new_time, start)
+
+    def send_rt(self, animation, name=""):
+        """Broadcast an RT judge-control animation."""
+        packet = {"animation": animation}
+        if name:
+            packet["name"] = name
+        for c in self.clients:
+            c.ao.send.RT(packet)
+
+    def send_packet(self, header, packet, extras=None, targets=None):
+        """Broadcast any spec or custom packet through each client's aolib session."""
+        extras = extras or {}
+        for c in (targets if targets is not None else self.clients):
+            if header in packets.CUSTOM_HEADERS:
+                c.ao.send_custom(header, packet)
+            elif header == "MS":
+                c.send_ms(packet, **extras)
+            elif header == "BN":
+                c.send_bn(packet.get("background", ""), packet.get("position", ""),
+                          extras.get("overlay", ""), extras.get("mode", 1))
+            else:
+                getattr(c.ao.send, header)(packet)
 
     def broadcast_ooc(self, msg, exclude_list=[], relay_seethrough=False, exclude_seethrough_area=None):
         """
@@ -1160,9 +1184,9 @@ class Area:
             if idx == -1:
                 idx = 0
             try:
-                lst = list(self.testimony[idx])
-                lst[4] = "}}}" + msg[2:]
-                self.testimony[idx] = tuple(lst)
+                statement = dict(self.testimony[idx])
+                statement["message"] = "}}}" + msg[2:]
+                self.testimony[idx] = statement
                 self.broadcast_ooc(f"{client.showname} has amended Statement {idx+1}.")
                 if not self.recording:
                     self.testimony_send(idx)
@@ -1268,7 +1292,7 @@ class Area:
                             self.start_debate(client, client)
                         else:
                             last_cid = (
-                                self.last_ic_message[8]
+                                self.last_ic_message["char_id"]
                                 if self.last_ic_message
                                 else -1
                             )
@@ -1351,21 +1375,22 @@ class Area:
                 charid_pair = -1
                 third_charid = -1
                 # Last speaker is us and our message already paired us with someone, and that someone is on the opposing team
+                last = client.area.last_ic_message
                 if (
-                    client.area.last_ic_message is not None
-                    and client.area.last_ic_message[8] == client.char_id
-                    and client.area.last_ic_message[16] != -1
-                    and int(client.area.last_ic_message[16].split("^")[0]) in opposing_team
+                    last is not None
+                    and last["char_id"] == client.char_id
+                    and last["paired_charid"] != -1
+                    and last["paired_charid"] in opposing_team
                 ):
                     # Set the pair to the person who it was last msg
-                    charid_pair = int(client.area.last_ic_message[16].split("^")[0])
+                    charid_pair = last["paired_charid"]
                 # The person we were trying to find is no longer on the opposing team
                 else:
                     # Search through the opposing team's characters
                     for other_cid in opposing_team:
                         charid_pair = other_cid
                         # If last message's charid matches a member of this team, prioritize theirs
-                        if client.area.last_ic_message is not None and other_cid == client.area.last_ic_message[8]:
+                        if last is not None and other_cid == last["char_id"]:
                             break
                 # If our pair opponent is found
                 if charid_pair != -1:
@@ -1393,8 +1418,8 @@ class Area:
             if (
                 msg.strip() != ""
                 or self.last_ic_message is None
-                or pos != self.last_ic_message[8]
-                or self.last_ic_message[4].strip() != ""
+                or pos != self.last_ic_message["char_id"]
+                or self.last_ic_message["message"].strip() != ""
             ):
                 database.log_area("chat.ic", client, client.area, message=msg)
 
@@ -1451,44 +1476,20 @@ class Area:
             anim_to_send = "" if c == client and client.firstperson else anim
             if c.blinded and c != client:
                 anim_to_send = ""
-            c.send_command(
-                "MS",
-                msg_type,
-                pre,
-                folder,
-                anim_to_send,
-                msg_to_send,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                other_folder,
-                other_emote,
-                offset_pair,
-                other_offset,
-                other_flip,
-                nonint_pre,
-                sfx_looping,
-                screenshake,
-                frames_shake,
-                frames_realization,
-                frames_sfx,
-                additive,
-                effect,
-                third_charid,
-                third_folder,
-                third_emote,
-                third_offset,
-                third_flip,
-                video,
+            c.send_ms(
+                packets.ms_packet(
+                    msg_type, pre, folder, anim_to_send, msg_to_send, pos, sfx, emote_mod,
+                    cid, sfx_delay, button, evidence, flip, ding, color, showname,
+                    charid_pair, other_folder, other_emote, offset_pair, other_offset,
+                    other_flip, nonint_pre, sfx_looping, screenshake, frames_shake,
+                    frames_realization, frames_sfx, additive, effect,
+                ),
+                third_charid=third_charid,
+                third_folder=third_folder,
+                third_emote=third_emote,
+                third_offset=third_offset,
+                third_flip=third_flip,
+                video=video,
             )
         if self.recording:
             # See if the testimony is supposed to end here.
@@ -1496,55 +1497,30 @@ class Area:
             if len(scrunched) > 0 and scrunched.lower() == "end":
                 self.recording = False
                 self.broadcast_ooc(f"[{client.id}] {client.showname} has ended the testimony.")
-                self.send_command("RT", "testimony1", 1)
+                self.send_rt("end_animation")
                 return
         if anim == "" or pos == "":
             if self.last_ic_message is not None:
                 # Set the pos to last message's pos
-                pos = self.last_ic_message[5]
+                pos = self.last_ic_message["side"]
             else:
                 # Set the pos to the 0th pos-lock
                 if len(self.pos_lock) > 0:
                     pos = self.pos_lock[0]
-        args = (
-            msg_type,  # 0
-            pre,  # 1
-            folder,  # 2
-            anim,  # 3
-            msg,  # 4
-            pos,  # 5
-            sfx,  # 6
-            emote_mod,  # 7
-            cid,  # 8
-            sfx_delay,  # 9
-            button,  # 10
-            evidence,  # 11
-            flip,  # 12
-            ding,  # 13
-            color,  # 14
-            showname,  # 15
-            charid_pair,  # 16
-            other_folder,  # 17
-            other_emote,  # 18
-            offset_pair,  # 19
-            other_offset,  # 20
-            other_flip,  # 21
-            nonint_pre,  # 22
-            sfx_looping,  # 23
-            screenshake,  # 24
-            frames_shake,  # 25
-            frames_realization,  # 26
-            frames_sfx,  # 27
-            additive,  # 28
-            effect,  # 29
-            third_charid,  # 30
-            third_folder,  # 31
-            third_emote,  # 32
-            third_offset,  # 33
-            third_flip,  # 34
-            video,  # 35
-        )
-        self.last_ic_message = args
+        self.last_ic_message = {
+            **packets.ms_packet(
+                msg_type, pre, folder, anim, msg, pos, sfx, emote_mod, cid, sfx_delay,
+                button, evidence, flip, ding, color, showname, charid_pair, other_folder,
+                other_emote, offset_pair, other_offset, other_flip, nonint_pre, sfx_looping,
+                screenshake, frames_shake, frames_realization, frames_sfx, additive, effect,
+            ),
+            "third_charid": third_charid,
+            "third_folder": third_folder,
+            "third_emote": third_emote,
+            "third_offset": third_offset,
+            "third_flip": third_flip,
+            "video": video,
+        }
 
         if (
             "doorman_webhook" in self.server.config
@@ -1588,45 +1564,20 @@ class Area:
                     emote_mod = 5
             # Make it green
             color = 1
-            args = (
-                msg_type,  # 0
-                pre,  # 1
-                folder,  # 2
-                anim,  # 3
-                msg,  # 4
-                pos,  # 5
-                sfx,  # 6
-                emote_mod,  # 7
-                cid,  # 8
-                sfx_delay,  # 9
-                button,  # 10
-                evidence,  # 11
-                flip,  # 12
-                ding,  # 13
-                color,  # 14
-                showname,  # 15
-                charid_pair,  # 16
-                other_folder,  # 17
-                other_emote,  # 18
-                offset_pair,  # 19
-                other_offset,  # 20
-                other_flip,  # 21
-                nonint_pre,  # 22
-                sfx_looping,  # 23
-                screenshake,  # 24
-                frames_shake,  # 25
-                frames_realization,  # 26
-                frames_sfx,  # 27
-                additive,  # 28
-                effect,  # 29
-                third_charid,  # 30
-                third_folder,  # 31
-                third_emote,  # 32
-                third_offset,  # 33
-                third_flip,  # 34
-                video,  # 35
-            )
-            self.testimony.insert(idx, args)
+            self.testimony.insert(idx, {
+                **packets.ms_packet(
+                    msg_type, pre, folder, anim, msg, pos, sfx, emote_mod, cid, sfx_delay,
+                    button, evidence, flip, ding, color, showname, charid_pair, other_folder,
+                    other_emote, offset_pair, other_offset, other_flip, nonint_pre, sfx_looping,
+                    screenshake, frames_shake, frames_realization, frames_sfx, additive, effect,
+                ),
+                "third_charid": third_charid,
+                "third_folder": third_folder,
+                "third_emote": third_emote,
+                "third_offset": third_offset,
+                "third_flip": third_flip,
+                "video": video,
+            })
             self.broadcast_ooc(f"Statement {idx+1} added.")
             if not self.recording:
                 self.testimony_send(idx)
@@ -1647,23 +1598,20 @@ class Area:
     def testimony_send(self, idx):
         """Send the testimony statement at index"""
         try:
-            statement = self.testimony[idx]
-
-            statement = list(statement)
-
-            # Add a testimony index marker in the showname
-            if statement[15] == "":
+            stored = self.testimony[idx]
+            statement = dict(stored)
+            showname = statement.get("showname", "")
+            if showname == "":
                 # Since the char name might be subfoldered, use the foldername as the char name
-                statement[15] = f"[{idx+1}] {statement[2].rsplit('/', 1)[-1]}"
+                statement["showname"] = f"[{idx+1}] {statement['character'].rsplit('/', 1)[-1]}"
             else:
-                statement[15] = f"[{idx+1}] {statement[15]}"
-
+                statement["showname"] = f"[{idx+1}] {showname}"
+            packet, extras = packets.ms_split(statement)
             self.testimony_index = idx
-            targets = self.clients
-            for c in targets:
+            for c in self.clients:
                 # Blinded clients still receive IC (darkness handles visuals).
                 # Ignore those losers with listenpos for testimony
-                c.send_command("MS", *statement)
+                c.send_ms(packet, **extras)
         except (ValueError, IndexError):
             raise AreaError("Invalid testimony reference!")
 

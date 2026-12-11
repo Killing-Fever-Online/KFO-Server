@@ -1,6 +1,7 @@
 from server import database
 from server.constants import TargetType, censor
 from server.exceptions import ClientError, ArgumentError, AreaError
+from server.network import packets
 from server.remote_client import RemoteClient
 
 from . import mod_only, command, Arg
@@ -708,9 +709,14 @@ def ooc_cmd_knock(client, area):
         for c in client.area.clients:
             if c.software == "DRO":
                 # DRO client doesn't support custom RT packets. So for now just send a message with the knock effect (ding id 7) instead.
-                c.send_command("MS", 0, "", "","", "", "", "", 0, -1, 0, 0, 0, 0, 7, 0, "")
+                c.send_ms(
+                    packets.ms_packet(
+                        0, "", "", "", "", "", "", 0, -1, 0, 0, 0, 0, 7, 0, "",
+                        -1, "", "", 0, 0, 0, 0, 0, 0, "", "", "", 0, "",
+                    )
+                )
             else:
-                c.send_command("RT", "knock")
+                c.ao.send.RT({"animation": "custom", "name": "knock"})
         if target == client.area:
             target.broadcast_ooc(
                 f"💢 [{client.id}] {client.showname} knocks for attention. 💢"
