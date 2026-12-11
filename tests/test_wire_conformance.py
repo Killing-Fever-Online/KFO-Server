@@ -99,3 +99,42 @@ def test_every_emitted_header_has_a_vector():
             if header not in covered:
                 missing.add(f"{header} ({path.relative_to(ROOT)})")
     assert not missing, f"server packets without a wire vector: {sorted(missing)}"
+
+
+INBOUND = [vector for vector in VECTORS if vector["direction"] == "c2s"]
+
+
+@pytest.mark.parametrize("vector", INBOUND, ids=[vector["id"] for vector in INBOUND])
+def test_inbound_bridge_accepts_every_vector(vector):
+    decoded = _decode(vector, vector["fanta"])
+    slots = packets.to_positional(vector["header"], decoded)
+    assert isinstance(slots, list)
+
+
+def test_ms_inbound_bridge_slots():
+    vector = next(vector for vector in VECTORS if vector["id"] == "MS-to-server")
+    decoded = _decode(vector, vector["fanta"])
+    slots = packets.to_positional("MS", decoded)
+    assert slots[0] == "1"  # shown
+    assert slots[8] == "1"  # char id
+    assert slots[16] == "-1"  # no pair
+    assert slots[17] == "5&-3"  # offset
+    assert slots[25] == "||"  # empty effect
+
+
+def test_ms_inbound_keeps_kfo_triplex_slots():
+    packet = {
+        "$header": "MS", "desk_modifier": "shown", "preanim": "", "character": "Phoenix",
+        "emote": "normal", "message": "hi", "side": "def", "sfx_name": "0",
+        "emote_modifier": "no_preanim", "char_id": 1, "sfx_delay": 0, "shout_modifier": "0",
+        "evidence_id": 0, "flip": "none", "realization": False, "text_color": "white",
+        "showname": "", "paired_charid": -1, "paired_order": 0, "offset": {"x": 0, "y": 0},
+        "noninterrupting_preanim": False, "sfx_looping": False, "screenshake": False,
+        "frames_shake": "-", "frames_realization": "-", "frames_sfx": "-",
+        "additive": False, "effect": {"name": "", "folder": "", "sound": ""},
+        "third_charid": "2", "video": "",
+    }
+    slots = packets.to_positional("MS", packet)
+    assert slots[26] == "2"
+    assert slots[27] == ""
+    assert len(slots) == 28
