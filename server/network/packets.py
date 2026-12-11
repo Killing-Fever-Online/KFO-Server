@@ -197,16 +197,63 @@ def effect(value: Any) -> Dict[str, str]:
     return {"name": parts[0], "folder": parts[1], "sound": parts[2]}
 
 
-def _widen_ms(schema: Dict[str, Any]) -> Dict[str, Any]:
+def enum_position(names: tuple, value: Any, default: int = 0) -> int:
+    """Map a decoded enum name (or a raw legacy int) onto its wire index."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    text = "" if value is None else str(value).strip()
+    if text in names:
+        return names.index(text)
+    if text.lstrip("-").isdigit():
+        return int(text)
+    return default
+
+
+def legacy_button(value: Any) -> str:
+    """Map a decoded shout modifier back onto KFO's legacy numeric slot."""
+    text = "none" if value is None else str(value)
+    text = {"none": "0", "hold_it": "1", "objection": "2", "take_that": "3"}.get(text, text)
+    # KFO's legacy slot kept the wire escape; downstream code splits on "<and>".
+    return text.replace("&", "<and>")
+
+
+def offset_text(value: Any) -> str:
+    """Render an Offset object (or legacy slot) as the ``x&y`` text KFO stores."""
+    if isinstance(value, dict):
+        return f"{value.get('x', 0)}&{value.get('y', 0)}"
+    return str(value) if value not in (None, "") else "0&0"
+
+
+def effect_text(value: Any) -> str:
+    """Render an effect object (or legacy slot) as ``name|folder|sound``."""
+    if isinstance(value, dict):
+        return f"{value.get('name', '')}|{value.get('folder', '')}|{value.get('sound', '')}"
+    return str(value or "")
+
+
+def ms_int(value: Any, default: int = -1) -> int:
+    """Coerce an MS extension slot (which arrives as a string) to int."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _widen_ms(schema: Dict[str, Any], inbound: bool = False) -> Dict[str, Any]:
     schema = copy.deepcopy(schema)
     props = schema["properties"]
     props["side"] = {"type": "string", "description": "Position name; KFO allows custom positions."}
     props["shout_modifier"] = {"type": "string", "description": "Shout selector; KFO allows custom objections."}
+    if inbound:
+        # KFO clients send raw colour indices, including the legacy 10/11.
+        props["text_color"] = {"type": "string", "description": "Text colour; KFO also sends raw indices."}
     return schema
 
 
 MS_TO_CLIENT = _widen_ms(aolib.wire.s2c_schemas["MS"])
-MS_TO_SERVER = _widen_ms(aolib.wire.c2s_schemas["MS"])
+MS_TO_SERVER = _widen_ms(aolib.wire.c2s_schemas["MS"], inbound=True)
 
 
 def _widen_pu(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -253,6 +300,19 @@ def ms_split(stored: Dict[str, Any]) -> tuple:
 
 
 RT_NAMES = {"testimony1": "witness_testimony", "testimony2": "cross_examination", "judgeruling": "not_guilty"}
+
+RT_LEGACY = {
+    "witness_testimony": ("testimony1",),
+    "end_animation": ("testimony1", "1"),
+    "cross_examination": ("testimony2",),
+    "not_guilty": ("judgeruling", "0"),
+    "guilty": ("judgeruling", "1"),
+}
+
+
+def rt_legacy(animation: Any, name: Any = "") -> tuple:
+    """Map a decoded RT animation back onto KFO's legacy positional pair."""
+    return RT_LEGACY.get(str(animation), (str(name),))
 
 
 def rt_args(name: Any, variant: Any = None) -> tuple:
@@ -321,105 +381,6 @@ def from_positional(header: str, args: list) -> tuple:
 PLAYER_LIST_TYPES = ("ooc_name", "char_name", "showname", "area_id")
 TIMER_COMMANDS = ("start", "pause", "show", "hide")
 AREA_UPDATE_TYPES = ("player_count", "status", "case_manager", "locked")
-
-
-def _enum_index(names: tuple, value: Any) -> str:
-    return str(names.index(value) if value in names else 0)
-
-
-def _effect_text(value: Any) -> str:
-    if not isinstance(value, dict):
-        return str(value or "")
-    return f"{value.get('name', '')}|{value.get('folder', '')}|{value.get('sound', '')}"
-
-
-def to_positional(header: str, packet: Dict[str, Any]) -> list:
-    """Convert a decoded aolib packet into the legacy positional slots."""
-    if header == "HI":
-        return [packet.get("hdid", "")]
-    if header == "ID":
-        return [packet.get("software", ""), packet.get("version", "")]
-    if header == "CH":
-        return [str(packet.get("char_id", -1))]
-    if header == "CC":
-        return [str(packet.get("player_id", -1)), str(packet.get("char_id", -1)),
-                packet.get("char_password", "")]
-    if header == "CT":
-        return [packet.get("name", ""), packet.get("message", "")]
-    if header == "MS":
-        paired = packet.get("paired_charid", -1)
-        if packet.get("paired_order"):
-            paired = f"{paired}^{packet['paired_order']}"
-        offset = packet.get("offset") or {}
-        slots = [
-            _enum_index(DESK_MODIFIERS, packet.get("desk_modifier", "shown")),
-            packet.get("preanim", ""),
-            packet.get("character", ""),
-            packet.get("emote", ""),
-            packet.get("message", ""),
-            packet.get("side", ""),
-            packet.get("sfx_name", ""),
-            _enum_index(EMOTE_MODIFIERS, packet.get("emote_modifier", "no_preanim")),
-            str(packet.get("char_id", -1)),
-            str(packet.get("sfx_delay", 0)),
-            packet.get("shout_modifier", "0"),
-            str(packet.get("evidence_id", 0)),
-            _enum_index(FLIPS, packet.get("flip", "none")),
-            "1" if packet.get("realization") else "0",
-            _enum_index(TEXT_COLORS, packet.get("text_color", "white")),
-            packet.get("showname", ""),
-            str(paired),
-            f"{offset.get('x', 0)}&{offset.get('y', 0)}",
-            "1" if packet.get("noninterrupting_preanim") else "0",
-            "1" if packet.get("sfx_looping") else "0",
-            "1" if packet.get("screenshake") else "0",
-            packet.get("frames_shake", "") or "-",
-            packet.get("frames_realization", "") or "-",
-            packet.get("frames_sfx", "") or "-",
-            "1" if packet.get("additive") else "0",
-            _effect_text(packet.get("effect")),
-        ]
-        if "third_charid" in packet:
-            slots += [packet.get("third_charid", -1), packet.get("video", "")]
-        return slots
-    if header == "MC":
-        effects = packet.get("effects") or {}
-        bits = (1 if effects.get("fade_in") else 0) | (2 if effects.get("fade_out") else 0) | (4 if effects.get("sync_position") else 0)
-        return [packet.get("name", ""), str(packet.get("char_id", -1)), packet.get("showname", ""),
-                "1" if packet.get("looping") else "0", "1" if packet.get("channel") == "ambience" else "0",
-                str(bits)]
-    if header == "RT":
-        animation = packet.get("animation", "")
-        if animation == "witness_testimony":
-            return ["testimony1"]
-        if animation == "cross_examination":
-            return ["testimony2"]
-        if animation == "not_guilty":
-            return ["judgeruling", "0"]
-        if animation == "guilty":
-            return ["judgeruling", "1"]
-        if animation == "end_animation":
-            return ["testimony1", "1"]
-        return [packet.get("name", "")]
-    if header == "HP":
-        return ["1" if packet.get("bar") == "defense" else "2", str(packet.get("value", 0))]
-    if header == "PE":
-        return [packet.get("name", ""), packet.get("description", ""), packet.get("image", "")]
-    if header == "DE":
-        return [str(packet.get("id", 0))]
-    if header == "EE":
-        return [str(packet.get("id", 0)), packet.get("name", ""), packet.get("description", ""),
-                packet.get("image", "")]
-    if header == "ZZ":
-        return [packet.get("reason", ""), str(packet.get("reported_player_id", -1))]
-    if header in ("askchaa", "RC", "RM", "RD"):
-        return []
-    if header == "TT":
-        return [str(packet.get("state", 0)), packet.get("char_name", ""), packet.get("emote", "")]
-    if header == "CU":
-        return [str(packet.get("authority", 0)), str(packet.get("action", 0)),
-                packet.get("char_name", ""), packet.get("link", "")]
-    raise KeyError(header)
 
 
 def from_args(header: str, args: tuple) -> tuple:

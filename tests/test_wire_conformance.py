@@ -105,36 +105,34 @@ INBOUND = [vector for vector in VECTORS if vector["direction"] == "c2s"]
 
 
 @pytest.mark.parametrize("vector", INBOUND, ids=[vector["id"] for vector in INBOUND])
-def test_inbound_bridge_accepts_every_vector(vector):
+def test_every_inbound_vector_decodes(vector):
     decoded = _decode(vector, vector["fanta"])
-    slots = packets.to_positional(vector["header"], decoded)
-    assert isinstance(slots, list)
+    assert decoded["$header"] == vector["header"]
 
 
-def test_ms_inbound_bridge_slots():
+def test_ms_inbound_fields_round_trip():
     vector = next(vector for vector in VECTORS if vector["id"] == "MS-to-server")
     decoded = _decode(vector, vector["fanta"])
-    slots = packets.to_positional("MS", decoded)
-    assert slots[0] == "1"  # shown
-    assert slots[8] == "1"  # char id
-    assert slots[16] == "-1"  # no pair
-    assert slots[17] == "5&-3"  # offset
-    assert slots[25] == "||"  # empty effect
+    assert decoded["desk_modifier"] == "shown"
+    assert decoded["char_id"] == 1
+    assert decoded["paired_charid"] == -1
+    assert decoded["offset"] == {"x": 5, "y": -3}
+    assert decoded["effect"] == {"name": "", "folder": "", "sound": ""}
 
 
-def test_ms_inbound_keeps_kfo_triplex_slots():
-    packet = {
-        "$header": "MS", "desk_modifier": "shown", "preanim": "", "character": "Phoenix",
-        "emote": "normal", "message": "hi", "side": "def", "sfx_name": "0",
-        "emote_modifier": "no_preanim", "char_id": 1, "sfx_delay": 0, "shout_modifier": "0",
-        "evidence_id": 0, "flip": "none", "realization": False, "text_color": "white",
-        "showname": "", "paired_charid": -1, "paired_order": 0, "offset": {"x": 0, "y": 0},
-        "noninterrupting_preanim": False, "sfx_looping": False, "screenshake": False,
-        "frames_shake": "-", "frames_realization": "-", "frames_sfx": "-",
-        "additive": False, "effect": {"name": "", "folder": "", "sound": ""},
-        "third_charid": "2", "video": "",
-    }
-    slots = packets.to_positional("MS", packet)
-    assert slots[26] == "2"
-    assert slots[27] == ""
-    assert len(slots) == 28
+def test_ms_inbound_accepts_kfo_custom_slots():
+    """KFO clients send custom positions, objections and legacy colour indices."""
+    wire = "MS#1#-#Phoenix#normal#hi#custom_pos#0#0#1#0#4<and>TAKE THAT#0#0#1#10#%"
+    decoded = aolib.wire.decode(packets.MS_TO_SERVER, wire)
+    assert decoded["side"] == "custom_pos"
+    assert decoded["shout_modifier"] == "4&TAKE THAT"
+    assert packets.legacy_button(decoded["shout_modifier"]) == "4<and>TAKE THAT"
+    assert packets.enum_position(packets.TEXT_COLORS, decoded["text_color"]) == 10
+
+
+def test_ms_frame_extras_capture_triplex_and_video():
+    from server.network.aoprotocol import AOProtocol
+
+    vector = next(vector for vector in VECTORS if vector["id"] == "MS-to-server")
+    frame = vector["fanta"][:-2] + "#2#vid#%"
+    assert AOProtocol._ms_frame_extras(frame) == {"third_charid": 2, "video": "vid"}

@@ -5,7 +5,6 @@ from server.network import packets
 from server import database
 import time
 import arrow
-from enum import Enum
 import asyncio
 import re
 import unicodedata
@@ -19,14 +18,6 @@ logger = logging.getLogger("aoprotocol")
 
 class AOProtocol(asyncio.Protocol):
     """The main class that deals with the AO protocol."""
-
-    class ArgType(Enum):
-        """Represents the data type of an argument for a network command."""
-
-        STR = (1,)
-        STR_OR_EMPTY = (2,)
-        INT = (3,)
-        INT_OR_STR = 3
 
     def __init__(self, server):
         super().__init__()
@@ -104,7 +95,7 @@ class AOProtocol(asyncio.Protocol):
                 self.client._ao_decode_error("MS", exc, frame)
                 return
             packet.update(extras)
-            self.net_cmd_ms(packets.to_positional("MS", packet))
+            self.net_cmd_ms(packet)
             return
         self.client.ao.receive(frame)
 
@@ -126,7 +117,7 @@ class AOProtocol(asyncio.Protocol):
         args = body.split("#")[1:]
         if len(args) < 27:
             return {}
-        extras = {"third_charid": args[26]}
+        extras = {"third_charid": packets.ms_int(args[26], -1)}
         if len(args) > 27:
             extras["video"] = args[27]
         return extras
@@ -145,12 +136,12 @@ class AOProtocol(asyncio.Protocol):
                 getattr(session.on, header)(callback)
 
     def _run_handler(self, header, handler, packet):
-        handler(self, packets.to_positional(header, packet))
+        handler(self, packet)
 
     def _on_ms_packet(self, packet):
         extras = packet.pop("$extras", None) or {}
         packet.update(extras)
-        self.net_cmd_ms(packets.to_positional("MS", packet))
+        self.net_cmd_ms(packet)
 
     def connection_made(self, transport):
         """Called upon a new client connecting
@@ -238,39 +229,16 @@ class AOProtocol(asyncio.Protocol):
                 yield self.buffer[:idx + 2]
                 self.buffer = self.buffer[idx + 2:]
 
-    def validate_net_cmd(self, args, *types, needs_auth=True):
-        """Makes sure the net command's arguments match expectations.
-
-        :param args: actual arguments to the net command
-        :param types: what kind of data types are expected
-        :param needs_auth: whether you need to have chosen a character (Default value = True)
-        :param *types: list of types corresponding to each argument in the command
-        :returns: returns True if message was validated
-
-        """
-        if needs_auth and (self.client.char_id is None) and not self.client.is_mod and self.client not in self.client.area.owners:
-            return False
-        if len(args) != len(types):
-            return False
-        for i, arg in enumerate(args):
-            if len(str(arg)) == 0 and types[i] != self.ArgType.STR_OR_EMPTY:
-                return False
-            if types[i] == self.ArgType.INT:
-                try:
-                    args[i] = int(arg)
-                except ValueError:
-                    return False
-        return True
-
-    def net_cmd_hi(self, args):
+    def net_cmd_hi(self, packet):
         """Handshake.
 
         HI#<hdid:string>#%
 
-        :param args: a list containing all the arguments
+        :param packet: the decoded aolib packet
 
         """
-        if not self.validate_net_cmd(args, self.ArgType.STR, needs_auth=False):
+        hdid = str(packet.get("hdid") or "")
+        if not hdid:
             return
         # We already got an assigned hdid by the server
         if self.client.hdid != "":
@@ -278,7 +246,7 @@ class AOProtocol(asyncio.Protocol):
                 "KB", "Your HDID was sent a second time by your client.")
             self.client.disconnect()
             return
-        hdid = self.client.hdid = args[0]
+        self.client.hdid = hdid
         ipid = self.client.ipid
 
         database.add_hdid(ipid, hdid)
@@ -311,7 +279,7 @@ class AOProtocol(asyncio.Protocol):
             "PN", self.server.player_count, self.server.config["playerlimit"]
         )
 
-    def net_cmd_id(self, args):
+    def net_cmd_id(self, packet):
         """Client version and PV
 
         ID#<pv:int>#<software:string>#<version:string>#%
@@ -322,7 +290,10 @@ class AOProtocol(asyncio.Protocol):
                 "KB", "Your client version was sent a second time by your client.")
             self.client.disconnect()
             return
-        software, version = args[0], args[1]
+        software = str(packet.get("software") or "")
+        version = str(packet.get("version") or "")
+        if not software or not version:
+            return
         self.client.version = version
         self.client.software = software
         preflist = self.client.server.supported_features.copy()
@@ -433,17 +404,17 @@ class AOProtocol(asyncio.Protocol):
             self.client.area.area_manager.send_arup_players()
             self.server.player_state_observer.notify_changed(self.client)
 
-    def net_cmd_cc(self, args):
+    def net_cmd_cc(self, packet):
         """Character selection.
 
         CC#<client_id:int>#<char_id:int>#<hdid:string>#%
 
         """
-        if not self.validate_net_cmd(
-            args, self.ArgType.INT, self.ArgType.INT, self.ArgType.STR, needs_auth=False
-        ):
+        try:
+            cid = int(packet["char_id"])
+        except (KeyError, TypeError, ValueError):
             return
-        elif not self.client.is_checked:
+        if not self.client.is_checked:
             return
         min_age = self.server.config.get("min_connection_age", {}).get("before_cc", 0)
         if min_age > 0 and not self.client.is_mod and self.client not in self.client.area.owners:
@@ -459,13 +430,12 @@ class AOProtocol(asyncio.Protocol):
             )
             return
 
-        cid = args[1]
         try:
             self.client.change_character(cid)
         except ClientError:
             return
 
-    def net_cmd_ms(self, args):
+    def net_cmd_ms(self, packet):
         """IC message.
 
         Refer to the implementation for details.
@@ -493,352 +463,37 @@ class AOProtocol(asyncio.Protocol):
             )
             return
 
-        showname = ""
-        charid_pair = -1
-        offset_pair = 0
-        nonint_pre = 0
-        sfx_looping = "0"
-        screenshake = 0
-        frames_shake = ""
-        frames_realization = ""
-        frames_sfx = ""
-        additive = 0
-        effect = ""
-        pair_order = 0
-        third_charid = -1
-        video = ""
-        if self.validate_net_cmd(
-            args,
-            self.ArgType.STR,  # msg_type
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR,  # pre, folder
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,  # anim, text
-            self.ArgType.STR,
-            self.ArgType.STR,  # pos, sfx
-            self.ArgType.INT,
-            self.ArgType.INT,  # emote_mod, cid
-            self.ArgType.INT,
-            self.ArgType.INT_OR_STR,  # sfx_delay, button
-            self.ArgType.INT,
-            self.ArgType.INT,  # evidence, flip
-            self.ArgType.INT,
-            self.ArgType.INT,  # ding, color
-        ):
-            # Pre-2.6 validation monstrosity.
-            (
-                msg_type,
-                pre,
-                folder,
-                anim,
-                text,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-            ) = args
-        elif self.validate_net_cmd(
-            args,
-            self.ArgType.STR,  # msg_type
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR,  # pre, folder
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,  # anim, text
-            self.ArgType.STR,
-            self.ArgType.STR,  # pos, sfx
-            self.ArgType.INT,
-            self.ArgType.INT,  # emote_mod, cid
-            self.ArgType.INT,
-            self.ArgType.INT_OR_STR,  # sfx_delay, button
-            self.ArgType.INT,
-            self.ArgType.INT,  # evidence, flip
-            self.ArgType.INT,
-            self.ArgType.INT,  # ding, color
-            self.ArgType.STR_OR_EMPTY,  # DRO Showname
-            self.ArgType.STR_OR_EMPTY,  # DRO Video
-            self.ArgType.INT,  # 0 or 1, DRO hide_character
-        ):
-            # DRO1.1.0 validation monstrosity.
-            (
-                msg_type, # 0
-                pre, # 1
-                folder, # 2
-                anim, # 3
-                text, # 4
-                pos, # 5
-                sfx, # 6
-                emote_mod, # 7
-                cid, # 8
-                sfx_delay, # 9
-                button, # 10
-                evidence, # 11
-                flip, # 12
-                ding, # 13
-                color, # 14
-                showname, # 15
-                video, # 16
-                blankpost, # 17
-            ) = args
-        elif self.validate_net_cmd(
-            args,
-            self.ArgType.STR,
-            self.ArgType.STR_OR_EMPTY,  # msg_type, pre
-            self.ArgType.STR,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,  # folder, anim, text
-            self.ArgType.STR,
-            self.ArgType.STR,
-            self.ArgType.INT,  # pos, sfx, emote_mod
-            self.ArgType.INT,
-            self.ArgType.INT,
-            self.ArgType.INT_OR_STR,  # cid, sfx_delay, button
-            self.ArgType.INT,
-            self.ArgType.INT,
-            self.ArgType.INT,  # evidence, flip, ding
-            self.ArgType.INT,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.INT,  # color, showname, charid_pair
-            self.ArgType.INT,
-            self.ArgType.INT,  # offset_pair, nonint_pre
-        ):
-            # 2.6 validation monstrosity.
-            (
-                msg_type,
-                pre,
-                folder,
-                anim,
-                text,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                offset_pair,
-                nonint_pre,
-            ) = args
-        elif self.validate_net_cmd(
-            args,
-            self.ArgType.STR, # 0 # msg_type
-            self.ArgType.STR_OR_EMPTY, # 1  # pre
-            self.ArgType.STR, # 2 # folder
-            self.ArgType.STR_OR_EMPTY, # 3 # anim
-            self.ArgType.STR_OR_EMPTY, # 4  # text
-            self.ArgType.STR, # 5 # pos
-            self.ArgType.STR, # 6 # sfx
-            self.ArgType.INT, # 7 # emote_mod
-            self.ArgType.INT, # 8 # cid
-            self.ArgType.INT, # 9 # sfx_delay
-            self.ArgType.INT_OR_STR, # 10 # button
-            self.ArgType.INT, # 11 # evidence
-            self.ArgType.INT, # 12 # flip
-            self.ArgType.INT, # 13 # ding
-            self.ArgType.INT, # 14 # color
-            self.ArgType.STR_OR_EMPTY, # 15 # showname
-            self.ArgType.STR, # 16 # charid_pair
-            self.ArgType.STR, # 17 # offset_pair
-            self.ArgType.INT, # 18 # nonint_pre
-            self.ArgType.STR, # 19 # sfx_looping
-            self.ArgType.INT, # 20 # screenshake
-            self.ArgType.STR, # 21 # frames_shake
-            self.ArgType.STR, # 22 # frames_realization
-            self.ArgType.STR, # 23 # frames_sfx
-            self.ArgType.INT, # 24 # additive
-            self.ArgType.STR, # 25  # effect
-        ):
-            # 2.8 validation monstrosity. (rip 2.7)
-            (
-                msg_type,
-                pre,
-                folder,
-                anim,
-                text,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                offset_pair,
-                nonint_pre,
-                sfx_looping,
-                screenshake,
-                frames_shake,
-                frames_realization,
-                frames_sfx,
-                additive,
-                effect,
-            ) = args
-            try:
-                pair_args = charid_pair.split("^")
-                charid_pair = int(pair_args[0])
-                if len(pair_args) > 1:
-                    pair_order = pair_args[1]
-            except ValueError:
-                self.client.send_ooc(
-                    "Something went wrong! Please report the issue to the developers.")
-                return
-        elif self.validate_net_cmd(
-            args,
-            self.ArgType.STR, # 0 # msg_type
-            self.ArgType.STR_OR_EMPTY, # 1  # pre
-            self.ArgType.STR, # 2 # folder
-            self.ArgType.STR_OR_EMPTY, # 3 # anim
-            self.ArgType.STR_OR_EMPTY, # 4  # text
-            self.ArgType.STR, # 5 # pos
-            self.ArgType.STR, # 6 # sfx
-            self.ArgType.INT, # 7 # emote_mod
-            self.ArgType.INT, # 8 # cid
-            self.ArgType.INT, # 9 # sfx_delay
-            self.ArgType.INT_OR_STR, # 10 # button
-            self.ArgType.INT, # 11 # evidence
-            self.ArgType.INT, # 12 # flip
-            self.ArgType.INT, # 13 # ding
-            self.ArgType.INT, # 14 # color
-            self.ArgType.STR_OR_EMPTY, # 15 # showname
-            self.ArgType.STR, # 16 # charid_pair
-            self.ArgType.STR, # 17 # offset_pair
-            self.ArgType.INT, # 18 # nonint_pre
-            self.ArgType.STR, # 19 # sfx_looping
-            self.ArgType.INT, # 20 # screenshake
-            self.ArgType.STR, # 21 # frames_shake
-            self.ArgType.STR, # 22 # frames_realization
-            self.ArgType.STR, # 23 # frames_sfx
-            self.ArgType.INT, # 24 # additive
-            self.ArgType.STR, # 25 # effect
-            self.ArgType.INT, # 26 # third_charid
-        ):
-            # AO Golden validation monstrosity
-            (
-                msg_type,
-                pre,
-                folder,
-                anim,
-                text,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                offset_pair,
-                nonint_pre,
-                sfx_looping,
-                screenshake,
-                frames_shake,
-                frames_realization,
-                frames_sfx,
-                additive,
-                effect,
-                third_charid,
-            ) = args
-            try:
-                pair_args = charid_pair.split("^")
-                charid_pair = int(pair_args[0])
-                if len(pair_args) > 1:
-                    pair_order = pair_args[1]
-            except ValueError:
-                self.client.send_ooc(
-                    "Something went wrong! Please report the issue to the developers.")
-                return
-        elif self.validate_net_cmd(
-            args,
-            self.ArgType.STR, # 0 # msg_type
-            self.ArgType.STR_OR_EMPTY, # 1  # pre
-            self.ArgType.STR_OR_EMPTY, # 2 # folder
-            self.ArgType.STR_OR_EMPTY, # 3 # anim
-            self.ArgType.STR_OR_EMPTY, # 4  # text
-            self.ArgType.STR, # 5 # pos
-            self.ArgType.STR, # 6 # sfx
-            self.ArgType.INT, # 7 # emote_mod
-            self.ArgType.INT, # 8 # cid
-            self.ArgType.INT, # 9 # sfx_delay
-            self.ArgType.INT_OR_STR, # 10 # button
-            self.ArgType.INT, # 11 # evidence
-            self.ArgType.INT, # 12 # flip
-            self.ArgType.INT, # 13 # ding
-            self.ArgType.INT, # 14 # color
-            self.ArgType.STR_OR_EMPTY, # 15 # showname
-            self.ArgType.STR, # 16 # charid_pair
-            self.ArgType.STR, # 17 # offset_pair
-            self.ArgType.INT, # 18 # nonint_pre
-            self.ArgType.STR, # 19 # sfx_looping
-            self.ArgType.INT, # 20 # screenshake
-            self.ArgType.STR, # 21 # frames_shake
-            self.ArgType.STR, # 22 # frames_realization
-            self.ArgType.STR, # 23 # frames_sfx
-            self.ArgType.INT, # 24 # additive
-            self.ArgType.STR_OR_EMPTY, # 25 # effect
-            self.ArgType.INT, # 26 # third_charid
-            self.ArgType.STR_OR_EMPTY, # 27 # video
-        ):
-            # KFO Client validation monstrosity
-            (
-                msg_type,
-                pre,
-                folder,
-                anim,
-                text,
-                pos,
-                sfx,
-                emote_mod,
-                cid,
-                sfx_delay,
-                button,
-                evidence,
-                flip,
-                ding,
-                color,
-                showname,
-                charid_pair,
-                offset_pair,
-                nonint_pre,
-                sfx_looping,
-                screenshake,
-                frames_shake,
-                frames_realization,
-                frames_sfx,
-                additive,
-                effect,
-                third_charid,
-                video,
-            ) = args
-            try:
-                pair_args = charid_pair.split("^")
-                charid_pair = int(pair_args[0])
-                if len(pair_args) > 1:
-                    pair_order = pair_args[1]
-            except ValueError:
-                self.client.send_ooc(
-                    "Something went wrong! Please report the issue to the developers.")
-                return
-        else:
-            self.client.send_ooc(
-                f"Something went wrong! Please report this to the developers:\n{args}")
+        msg_type = str(packets.enum_position(packets.DESK_MODIFIERS, packet.get("desk_modifier"), 1))
+        pre = str(packet.get("preanim", ""))
+        folder = str(packet.get("character", ""))
+        anim = str(packet.get("emote", ""))
+        text = str(packet.get("message", ""))
+        pos = str(packet.get("side", ""))
+        sfx = str(packet.get("sfx_name", ""))
+        emote_mod = packets.enum_position(packets.EMOTE_MODIFIERS, packet.get("emote_modifier"))
+        cid = int(packet.get("char_id", -1) or -1)
+        sfx_delay = int(packet.get("sfx_delay", 0) or 0)
+        button = packets.legacy_button(packet.get("shout_modifier"))
+        evidence = int(packet.get("evidence_id", 0) or 0)
+        flip = packets.enum_position(packets.FLIPS, packet.get("flip"))
+        ding = int(bool(packet.get("realization")))
+        color = packets.enum_position(packets.TEXT_COLORS, packet.get("text_color"))
+        showname = str(packet.get("showname", ""))
+        charid_pair = int(packet.get("paired_charid", -1) or -1)
+        pair_order = packet.get("paired_order", 0)
+        offset_pair = packets.offset_text(packet.get("offset"))
+        nonint_pre = int(bool(packet.get("noninterrupting_preanim")))
+        sfx_looping = "1" if packet.get("sfx_looping") else "0"
+        screenshake = int(bool(packet.get("screenshake")))
+        frames_shake = str(packet.get("frames_shake", ""))
+        frames_realization = str(packet.get("frames_realization", ""))
+        frames_sfx = str(packet.get("frames_sfx", ""))
+        additive = int(bool(packet.get("additive")))
+        effect = packets.effect_text(packet.get("effect"))
+        third_charid = packets.ms_int(packet.get("third_charid", -1), -1)
+        video = str(packet.get("video", ""))
+
+        if not folder or not pos:
             return
 
         if cid == -1 and not self.client.is_mod and not self.client in self.client.area.owners:
@@ -1686,7 +1341,7 @@ class AOProtocol(asyncio.Protocol):
         if old_showname != self.client.showname or self.client.sneaking:
             self.client.area.broadcast_player_list()
 
-    def net_cmd_ct(self, args):
+    def net_cmd_ct(self, packet):
         """OOC Message
 
         CT#<name:string>#<message:string>#%
@@ -1700,16 +1355,15 @@ class AOProtocol(asyncio.Protocol):
         ):  # Checks to see if the client has been muted by a mod
             self.client.send_ooc("You are muted by a moderator.")
             return
-        if not self.validate_net_cmd(
-            args, self.ArgType.STR_OR_EMPTY, self.ArgType.STR, needs_auth=False
-        ):
+        name = str(packet.get("name") or "").strip()
+        message = str(packet.get("message") or "")
+        if not message:
             return
-        args[0] = args[0].strip()
-        if args[0] == "":
+        if name == "":
             self.client.send_ooc(
                 "You must insert your OOC Name into 'Name' before you can speak.")
             return
-        if len(args[0]) > 30:
+        if len(name) > 30:
             self.client.send_ooc(
                 "Your OOC name is too long! Limit it to 30 characters."
             )
@@ -1719,15 +1373,15 @@ class AOProtocol(asyncio.Protocol):
                 f"You are using OOC too fast. Please try again after {int(self.client.ooc_mute())} seconds."
             )
             return
-        for c in args[0]:
+        for c in name:
             if unicodedata.category(c) == "Cf":
                 self.client.send_ooc(
                     "You cannot use format characters in your name!")
                 return
         if (
-            args[0].startswith(self.server.config["hostname"])
-            or args[0].startswith("<dollar>G")
-            or args[0].startswith("<dollar>M")
+            name.startswith(self.server.config["hostname"])
+            or name.startswith("<dollar>G")
+            or name.startswith("<dollar>M")
         ):
             self.client.send_ooc("That name is reserved!")
             return
@@ -1739,51 +1393,51 @@ class AOProtocol(asyncio.Protocol):
             and len(self.server.censors) > 0
         ):
             # Censor the name
-            args[0] = censor(
-                args[0],
+            name = censor(
+                name,
                 self.server.censors["whole"],
                 self.server.censors["replace"],
                 True,
             )
-            args[0] = censor(
-                args[0],
+            name = censor(
+                name,
                 self.server.censors["partial"],
                 self.server.censors["replace"],
                 False,
             )
 
             # Censor the text
-            args[1] = censor(
-                args[1],
+            message = censor(
+                message,
                 self.server.censors["whole"],
                 self.server.censors["replace"],
                 True,
             )
-            args[1] = censor(
-                args[1],
+            message = censor(
+                message,
                 self.server.censors["partial"],
                 self.server.censors["replace"],
                 False,
             )
 
-        if not self.client.is_valid_name(args[0]):
+        if not self.client.is_valid_name(name):
             self.client.send_ooc(
                 "Your OOC name is invalid!"
             )
             return
 
-        if self.client.name != args[0]:
-            self.client.name = args[0]
+        if self.client.name != name:
+            self.client.name = name
             self.server.player_state_observer.notify_changed(self.client)
-        if args[1].lstrip() != args[1] and args[1].lstrip().startswith("/"):
+        if message.lstrip() != message and message.lstrip().startswith("/"):
             self.client.send_ooc(
                 "Your message was not sent for safety reasons: you left space before that slash."
             )
             return
         database.log_area("chat.ooc", self.client,
-                          self.client.area, message=args[1])
-        if args[1].startswith("/"):
-            spl = args[1][1:].split(" ", 1)
+                          self.client.area, message=message)
+        if message.startswith("/"):
+            spl = message[1:].split(" ", 1)
             cmd = spl[0].lower()
             arg = ""
             if len(spl) == 2:
@@ -1804,7 +1458,7 @@ class AOProtocol(asyncio.Protocol):
             max_char = int(self.server.config["max_chars"])
         except Exception:
             max_char = 256
-        if len(args[1]) > max_char:
+        if len(message) > max_char:
             self.client.send_ooc("Your message is too long!")
             return
 
@@ -1817,14 +1471,14 @@ class AOProtocol(asyncio.Protocol):
             name = "[CM]"
 
         name = f"{prefix}{self.client.name}"
-        args[1] = dezalgo(args[1], self.server.zalgo_tolerance)
+        message = dezalgo(message, self.server.zalgo_tolerance)
         if self.client.shaken:
-            args[1] = self.client.shake_message(args[1])
+            message = self.client.shake_message(message)
         if self.client.disemvowel:
-            args[1] = self.client.disemvowel_message(args[1])
-        self.client.area.send_command("CT", name, args[1])
+            message = self.client.disemvowel_message(message)
+        self.client.area.send_command("CT", name, message)
         self.client.area.send_owner_command(
-            "CT", f"[{self.client.area.id}]{name}", args[1]
+            "CT", f"[{self.client.area.id}]{name}", message
         )
         webname = f"(OOC) [{self.client.id}] {name}"
         # Discord Bridgebot
@@ -1836,10 +1490,10 @@ class AOProtocol(asyncio.Protocol):
         ):
             if "ooc_chat" in self.server.config["bridgebot"] and self.server.config["bridgebot"]["ooc_chat"]:
                 self.server.bridgebot.queue_message(
-                    webname, args[1]
+                    webname, message
                 )
 
-    def net_cmd_mc(self, args):
+    def net_cmd_mc(self, packet):
         """Play music.
 
         MC#<song_name:str>#<char_id:int>#<show_name:str_or_empty>#<effects:int>#%
@@ -1848,11 +1502,12 @@ class AOProtocol(asyncio.Protocol):
         if not self.client.is_checked:
             return
         
-        if len(args) <= 0:
+        song = str(packet.get("name") or "")
+        if not song.strip():
             return
         # Test for Hub or Area Switcher
         try:
-            if args[0].split()[0].startswith("🌍["):
+            if song.split()[0].startswith("🌍["):
                 # self.client.send_ooc('Switching to the list of Hubs...')
                 self.client.viewing_hub_list = True
                 preflist = self.client.server.supported_features.copy()
@@ -1875,7 +1530,7 @@ class AOProtocol(asyncio.Protocol):
                     ],
                 )
                 return
-            if args[0].split("\n")[0] == "🌐 Hubs 🌐":
+            if song.split("\n")[0] == "🌐 Hubs 🌐":
                 # self.client.send_ooc('Switching to the list of Areas...')
                 self.client.viewing_hub_list = False
                 preflist = self.client.server.supported_features.copy()
@@ -1893,25 +1548,24 @@ class AOProtocol(asyncio.Protocol):
                 called_function = "ooc_cmd_hub"
             # We can get cheeky and spoof ARUP info with normal song names
             getattr(commands, called_function)(
-                self.client, args[0].split("\n")[0])
+                self.client, song.split("\n")[0])
         except (IndexError, AreaError):
-            if not self.validate_net_cmd(args, self.ArgType.STR, self.ArgType.INT):
-                if not self.validate_net_cmd(
-                    args, self.ArgType.STR, self.ArgType.INT, self.ArgType.STR_OR_EMPTY
-                ):
-                    if not self.validate_net_cmd(
-                        args,
-                        self.ArgType.STR,
-                        self.ArgType.INT,
-                        self.ArgType.STR_OR_EMPTY,
-                        self.ArgType.INT,
-                    ):
-                        return
-            self.client.change_music(*args)
+            effects = packet.get("effects") or {}
+            bits = (
+                (1 if effects.get("fade_in") else 0)
+                | (2 if effects.get("fade_out") else 0)
+                | (4 if effects.get("sync_position") else 0)
+            )
+            self.client.change_music(
+                song,
+                int(packet.get("char_id", -1) or -1),
+                str(packet.get("showname") or ""),
+                bits,
+            )
         except ClientError as ex:
             self.client.send_ooc(ex)
 
-    def net_cmd_rt(self, args):
+    def net_cmd_rt(self, packet):
         """Plays the Testimony/CE animation.
 
         RT#<type:string>#%
@@ -1941,15 +1595,12 @@ class AOProtocol(asyncio.Protocol):
                 "You are not on the area's invite list, and thus, you cannot use the WTCE buttons!"
             )
             return
-        if not self.validate_net_cmd(
-            args, self.ArgType.STR
-        ) and not self.validate_net_cmd(args, self.ArgType.STR, self.ArgType.INT):
-            return
-        if args[0] == "testimony1":
+        animation = str(packet.get("animation") or "")
+        if animation in ("witness_testimony", "end_animation"):
             sign = "WT"
-        elif args[0] == "testimony2":
+        elif animation == "cross_examination":
             sign = "CE"
-        elif args[0] == "judgeruling":
+        elif animation in ("not_guilty", "guilty"):
             sign = "JR"
         else:
             return
@@ -1968,7 +1619,7 @@ class AOProtocol(asyncio.Protocol):
                 else:
                     self.client.send_ooc(f"Broadcasting to areas {a_list}")
                 self.client.area.area_manager.send_broadcast_command(
-                    self.client, "RT", *args
+                    self.client, "RT", *packets.rt_legacy(animation, packet.get("name", ""))
                 )
             except (AreaError, ValueError):
                 self.client.send_ooc(
@@ -1976,10 +1627,7 @@ class AOProtocol(asyncio.Protocol):
                 )
                 return
 
-        if len(args) == 1:
-            self.client.area.send_rt(*packets.rt_args(args[0]))
-        elif len(args) == 2:
-            self.client.area.send_rt(*packets.rt_args(args[0], args[1]))
+        self.client.area.send_rt(animation, str(packet.get("name") or ""))
         self.client.area.add_to_judgelog(self.client, f"used {sign}")
         database.log_area("wtce", self.client, self.client.area, message=sign)
 
@@ -2030,7 +1678,7 @@ class AOProtocol(asyncio.Protocol):
                         # Ignore those losers with listenpos for testimony
                         c.send_ms(packet, **extras)
 
-    def net_cmd_hp(self, args):
+    def net_cmd_hp(self, packet):
         """Sets the penalty bar.
 
         HP#<type:int>#<new_value:int>#%
@@ -2046,17 +1694,22 @@ class AOProtocol(asyncio.Protocol):
                 "You are not on the area's invite list, and thus, you cannot change the Confidence bars!"
             )
             return
-        if not self.validate_net_cmd(args, self.ArgType.INT, self.ArgType.INT):
+        bar = packet.get("bar")
+        if bar not in ("defense", "prosecution"):
             return
         try:
-            self.client.area.change_hp(args[0], args[1])
+            value = int(packet["value"])
+        except (KeyError, TypeError, ValueError):
+            return
+        try:
+            self.client.area.change_hp(1 if bar == "defense" else 2, value)
             self.client.area.add_to_judgelog(
                 self.client, "changed the penalties")
             database.log_area("hp", self.client, self.client.area)
         except AreaError:
             return
 
-    def net_cmd_pe(self, args):
+    def net_cmd_pe(self, packet):
         """Adds a piece of evidence.
 
         PE#<name: string>#<description: string>#<image: string>#%
@@ -2066,36 +1719,28 @@ class AOProtocol(asyncio.Protocol):
         """
         if not self.client.is_checked or self.client.blinded:
             return
-        if not self.validate_net_cmd(
-            args,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,
-        ):
-            return
-        if len(args) < 3:
-            return
+        name = str(packet.get("name") or "")
+        description = str(packet.get("description") or "")
+        image = str(packet.get("image") or "")
         if self.client.viewing_inventory:
-            if args[0] == "":
-                args[0] = "<name>"
-            if args[1] == "":
-                args[1] = "<description>"
-            if args[2] == "":
-                args[2] = "empty.png"
+            if name == "":
+                name = "<name>"
+            if description == "":
+                description = "<description>"
+            if image == "":
+                image = "empty.png"
             if not self.client.inventory:
                 self.client.inventory = list()
-            self.client.inventory.append([args[0], args[1], args[2]])
+            self.client.inventory.append([name, description, image])
             self.client.update_inventory()
             database.log_area("inventory.add", self.client, self.client.area)
             return
         # evi = Evidence(args[0], args[1], args[2], self.client.pos)
-        self.client.area.evi_list.add_evidence(
-            self.client, args[0], args[1], args[2]
-        )
+        self.client.area.evi_list.add_evidence(self.client, name, description, image)
         database.log_area("evidence.add", self.client, self.client.area)
         self.client.area.broadcast_evidence_list()
 
-    def net_cmd_de(self, args):
+    def net_cmd_de(self, packet):
         """Deletes a piece of evidence.
 
         DE#<id: int>#%
@@ -2103,9 +1748,10 @@ class AOProtocol(asyncio.Protocol):
         """
         if not self.client.is_checked or self.client.blinded:
             return
-        if not self.validate_net_cmd(args, self.ArgType.INT):
+        try:
+            evi_id = int(packet["id"])
+        except (KeyError, TypeError, ValueError):
             return
-        evi_id = int(args[0])
         # we're swapping to inventory mode by deleting the first evidence
         if evi_id <= 0:
             self.client.set_view_inventory(not self.client.viewing_inventory)
@@ -2121,7 +1767,7 @@ class AOProtocol(asyncio.Protocol):
             database.log_area("evidence.del", self.client, self.client.area)
             self.client.area.broadcast_evidence_list()
 
-    def net_cmd_ee(self, args):
+    def net_cmd_ee(self, packet):
         """Edits a piece of evidence.
 
         EE#<id: int>#<name: string>#<description: string>#<image: string>#%
@@ -2129,28 +1775,24 @@ class AOProtocol(asyncio.Protocol):
         """
         if not self.client.is_checked or self.client.blinded:
             return
-        if not self.validate_net_cmd(
-            args,
-            self.ArgType.INT,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,
-            self.ArgType.STR_OR_EMPTY,
-        ):
+        try:
+            evi_id = int(packet["id"])
+        except (KeyError, TypeError, ValueError):
             return
-        elif len(args) < 4:
-            return
-        evi_id = int(args[0])
+        name = str(packet.get("name") or "")
+        description = str(packet.get("description") or "")
+        image = str(packet.get("image") or "")
         # can't edit the swapper
         if evi_id <= 0:
             return
         # remove swapper from the equation
         evi_id -= 1
         if self.client.viewing_inventory:
-            self.client.inventory[evi_id] = [args[1], args[2], args[3]]
+            self.client.inventory[evi_id] = [name, description, image]
             self.client.update_inventory()
             database.log_area("inventory.edit", self.client, self.client.area)
             return
-        evi = (args[1], args[2], args[3], "all")
+        evi = (name, description, image, "all")
 
         if self.client.area.evi_list.edit_evidence(self.client, evi_id, evi):
             database.log_area("evidence.edit", self.client, self.client.area)
@@ -2158,7 +1800,7 @@ class AOProtocol(asyncio.Protocol):
         else:
             self.client.update_evidence_list()
 
-    def net_cmd_zz(self, args):
+    def net_cmd_zz(self, packet):
         """Sent on mod call."""
         if not self.client.is_checked:
             return
@@ -2172,7 +1814,8 @@ class AOProtocol(asyncio.Protocol):
             return
 
         current_time = time.strftime("%H:%M", time.gmtime())
-        if len(args) < 1:
+        report = str(packet.get("reason") or "")
+        if not report:
             self.client.set_mod_call_delay()
             database.log_area("modcall", self.client, self.client.area)
             self.server.webhooks.modcall(
@@ -2193,12 +1836,12 @@ class AOProtocol(asyncio.Protocol):
         else:
             self.client.set_mod_call_delay()
             database.log_area("modcall", self.client,
-                              self.client.area, message=args[0])
+                              self.client.area, message=report)
             self.server.webhooks.modcall(
                 char=self.client.char_name,
                 ipid=self.client.ip,
                 area=self.client.area,
-                reason=args[0][:100],
+                reason=report[:100],
             )
             self.server.send_all_cmd_pred(
                 "ZZ",
@@ -2209,12 +1852,12 @@ class AOProtocol(asyncio.Protocol):
                     self.client.area.area_manager.name,
                     self.client.area.abbreviation,
                     self.client.area.name,
-                    args[0][:100],
+                    report[:100],
                 ),
                 pred=lambda c: c.is_mod,
             )
 
-    def net_cmd_tt(self, args):
+    def net_cmd_tt(self, packet):
         """
         Sended when the client is typing on the IC chat.
 
@@ -2227,19 +1870,23 @@ class AOProtocol(asyncio.Protocol):
         The state is cleared after the client sends the IC message.
         Also cleared after 100-200ms of inactivity.
         """
-        if not self.validate_net_cmd(args, self.ArgType.INT, self.ArgType.STR, self.ArgType.STR, needs_auth=False):
+        try:
+            state = int(packet["state"])
+        except (KeyError, TypeError, ValueError):
             return
+        char_name = str(packet.get("char_name") or "")
+        emote = str(packet.get("emote") or "")
 
         # Note: Updating the last_sprite could make things like updating the pair emote by just starting to type.
         # For example, this could be done by adding:
         #   self.client.last_sprite = args[2]
         # TODO: Think if it is a desired behaviour or not.
-        if args[0] in (0, 1):
+        if state in (0, 1):
             clients = (c for c in self.client.area.clients if c.id != self.client.id)
             for c in clients:
-                c.send_command("TT", args[0], args[1], args[2])
+                c.send_command("TT", state, char_name, emote)
 
-    def net_cmd_cu(self, args):
+    def net_cmd_cu(self, packet):
         """
         
         Sets the character_URL of the client.
@@ -2255,16 +1902,16 @@ class AOProtocol(asyncio.Protocol):
                 |   2 = Clear all,
                     
         """
-        if not self.validate_net_cmd(args,
-                                     self.ArgType.INT,
-                                     self.ArgType.INT,
-                                     self.ArgType.STR_OR_EMPTY,
-                                     self.ArgType.STR,
-                                     needs_auth=False):
+        try:
+            authority = int(packet["authority"])
+        except (KeyError, TypeError, ValueError):
             return
-        
+        link = str(packet.get("link") or "").strip()
+        if not link:
+            return
+
         # authoirty
-        if args[0] == 0:
+        if authority == 0:
             # Only the server should have access to the "server" authority
             # or any other added authority level of the future by default.
             # If planned to add more authority levels, this "if" should be reconsidered.
@@ -2272,7 +1919,7 @@ class AOProtocol(asyncio.Protocol):
         
         old_link = self.client.char_url
         # set the link
-        self.client.char_url = args[3].strip()
+        self.client.char_url = link
         
         # if change is detected
         if old_link != self.client.char_url:
