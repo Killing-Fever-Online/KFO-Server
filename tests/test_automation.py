@@ -30,6 +30,12 @@ class ServerNamespace(SimpleNamespace):
     player_state_observer = SimpleNamespace(notify_changed=lambda *args, **kwargs: None)
 
 
+class HashableNamespace(SimpleNamespace):
+    """SimpleNamespace usable in client sets (the base class is unhashable)."""
+
+    __hash__ = object.__hash__
+
+
 class FakeHubManager:
     def __init__(self):
         self.server = FakeServer()
@@ -166,6 +172,9 @@ class FakeBroadcastArea:
         self.timers = [Timer(x, area=self) for x in range(20)]
         self.evi_list = EvidenceList()
         self.links = {}
+
+    def send_bn(self, background, position="", overlay="", mode=1):
+        self.sent.append(("BN", background))
 
     def send_packet(self, header, packet, extras=None, targets=None):
         if header == "CT":
@@ -1067,6 +1076,7 @@ def test_executor_is_cm_in_claim_only_hub(monkeypatch):
     manager.hub_manager.server = server
     area = Area(manager, "Test Area")
     manager.areas.append(area)
+    area.can_cm = True
     manager.timer = Timer(0, area=area, hub=manager)
 
     executor = area.get_script_client()
@@ -1109,6 +1119,7 @@ def test_get_owners_excludes_executor(monkeypatch):
     manager.hub_manager.server = server
     area = Area(manager, "Test Area")
     manager.areas.append(area)
+    area.can_cm = True
 
     executor = area.get_script_client()
     assert executor in area._owners
@@ -1169,6 +1180,7 @@ def test_cm_executor_cannot_leave_area(monkeypatch):
     area = Area(manager, "Test Area")
     other = Area(manager, "Other Area")
     manager.areas.extend([area, other])
+    area.can_cm = True
 
     executor = area.get_script_client()
     assert executor.is_gm is False
@@ -1285,6 +1297,7 @@ def test_hub_shrink_disposes_automation_executors(monkeypatch, can_gm):
     dying.hub_manager.server = server
     area = Area(dying, "Test Area")
     dying.areas.append(area)
+    area.can_cm = True
     hm.hubs = [dying]
 
     executor = area.get_script_client()
@@ -2704,7 +2717,7 @@ def _gm_claim_hub(manager):
 
 def _gm_claim_client(area, *, is_mod=False):
     """Minimal client that can self-claim its hub via /gm."""
-    client = SimpleNamespace(
+    client = HashableNamespace(
         is_mod=is_mod,
         id=1,
         ipid="1",
@@ -2752,7 +2765,7 @@ def test_can_claim_in_game_false_when_occupied():
 
     manager = AreaManager(FakeHubManager(), "Test Hub")
     manager.can_gm = True
-    manager.owners.add(SimpleNamespace())
+    manager.owners.add(HashableNamespace())
     assert manager.can_claim_in_game() is False
 
 
@@ -2766,7 +2779,7 @@ def test_gm_refused_in_remote_gm_only_hub():
     manager.can_gm = True
     manager.remote_gm_only = True
 
-    client = SimpleNamespace(is_mod=False, area=SimpleNamespace(area_manager=manager))
+    client = HashableNamespace(is_mod=False, area=SimpleNamespace(area_manager=manager))
 
     with pytest.raises(ClientError, match="You must be authorized"):
         ooc_cmd_gm(client, "")
