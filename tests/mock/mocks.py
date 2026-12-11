@@ -31,17 +31,14 @@ class MockClient:
     def _write_wire(self, wire: str) -> None:
         self.transport.write(wire.encode("utf-8"))
 
-    def send_command(self, command: str, *args) -> None:
-        """Encode and write an AO-style command to the transport.
+    def send_packet(self, header: str, packet: dict, extras=None) -> None:
+        """Encode one typed packet through the mock's aolib session."""
+        from server.network import packets
 
-        Example: send_command("decryptor", "NOENCRYPT") ->
-        b"decryptor#NOENCRYPT#%"
-        """
-        msg = command
-        if args:
-            msg += "#" + "#".join(str(a) for a in args)
-        msg += "#%"
-        self.transport.write(msg.encode("utf-8"))
+        if header in packets.CUSTOM_HEADERS:
+            self.ao.send_custom(header, packet)
+        else:
+            getattr(self.ao.send, header)(packet)
 
     # AOProtocol may call disconnect when timeouts happen
     def disconnect(self) -> None:

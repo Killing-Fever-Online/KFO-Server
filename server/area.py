@@ -616,7 +616,7 @@ class Area:
         if self.music_autoplay:
             for client in self.clients:
                 if self.music != client.playing_audio[0]:
-                    client.send_command("MC", self.music, -1, "", self.music_looping, 0, self.music_effects)
+                    client.send_packet('MC', {"name": self.music, "char_id": int(-1), "showname": '', "looping": bool(self.music_looping), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(self.music_effects)})
 
         if "can_battle" in area:
             self.can_battle = area["can_battle"]
@@ -727,24 +727,12 @@ class Area:
     def play_client_ambience(self, client):
         if client.software == "DRO":
             # DRO packet
-            client.send_command(
-                "area_ambient",
-                # for compatibility with the KFO method, navigate out of sounds/ambience into sounds/music
-                "../music/" + self.ambience,
-            )
+            client.send_packet('area_ambient', {"path": str('../music/' + self.ambience)})
         else:
             # AO packet
             if self.ambience != client.playing_audio[1]:
                 # Play the ambience
-                client.send_command(
-                    "MC",
-                    self.ambience,
-                    -1,
-                    "",
-                    1,
-                    1,
-                    int(MusicEffect.FADE_OUT | MusicEffect.FADE_IN | MusicEffect.SYNC_POS),
-                )
+                client.send_packet('MC', {"name": self.ambience, "char_id": int(-1), "showname": '', "looping": bool(1), "channel": "ambience" if int(1) > 0 else "music", "effects": packets.music_effects(int(MusicEffect.FADE_OUT | MusicEffect.FADE_IN | MusicEffect.SYNC_POS))})
 
     def new_client(self, client):
         """Add a client to the area."""
@@ -765,7 +753,7 @@ class Area:
         """Update the client with the relevant information about the area. Does not care if the client loaded in yet or not."""
         # Autoplay music
         if self.music_autoplay and self.music != client.playing_audio[0]:
-            client.send_command("MC", self.music, -1, "", self.music_looping, 0, self.music_effects)
+            client.send_packet('MC', {"name": self.music, "char_id": int(-1), "showname": '', "looping": bool(self.music_looping), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(self.music_effects)})
 
         # Update the timers for the client
         self.update_timers(client)
@@ -796,7 +784,7 @@ class Area:
         if not client.can_wtce:
             # aw man we were muted by a mod we can't use wtce period :(
             jd = 0
-        client.send_command("JD", jd)
+        client.send_packet('JD', {"state": packets.jd_state(jd)})
 
     def update_timers(self, client, running_only=False):
         """Update the timers for the target client"""
@@ -986,23 +974,16 @@ class Area:
             raise AreaError("No available characters.")
         return random.choice(tuple(avail_set))
 
-    def send_command(self, cmd, *args):
+    def send_owner_packet(self, header, packet):
         """
-        Broadcast an AO-compatible command to all clients in the area.
-        """
-        for c in self.clients:
-            c.send_command(cmd, *args)
-
-    def send_owner_command(self, cmd, *args):
-        """
-        Send an AO-compatible command to all owners of the area
+        Send a typed packet to all owners of the area
         that are not currently in the area.
         """
         for c in self.owners:
             if c in self.clients:
                 continue
-            if c.remote_listen == 3 or (cmd == "CT" and c.remote_listen == 2) or (cmd == "MS" and c.remote_listen == 1):
-                c.send_command(cmd, *args)
+            if c.remote_listen == 3 or (header == "CT" and c.remote_listen == 2) or (header == "MS" and c.remote_listen == 1):
+                c.send_packet(header, packet)
 
     def send_owner_ic(self, bg, packet, extras=None):
         """
@@ -1033,18 +1014,10 @@ class Area:
             c.ao.send.RT(packet)
 
     def send_packet(self, header, packet, extras=None, targets=None):
-        """Broadcast any spec or custom packet through each client's aolib session."""
+        """Broadcast one typed packet to every client in the area."""
         extras = extras or {}
         for c in (targets if targets is not None else self.clients):
-            if header in packets.CUSTOM_HEADERS:
-                c.ao.send_custom(header, packet)
-            elif header == "MS":
-                c.send_ms(packet, **extras)
-            elif header == "BN":
-                c.send_bn(packet.get("background", ""), packet.get("position", ""),
-                          extras.get("overlay", ""), extras.get("mode", 1))
-            else:
-                getattr(c.ao.send, header)(packet)
+            c.send_packet(header, packet, extras)
 
     def broadcast_ooc(self, msg, exclude_list=[], relay_seethrough=False, exclude_seethrough_area=None):
         """
@@ -1054,8 +1027,8 @@ class Area:
         for c in self.clients:
             if c in exclude_list:
                 continue
-            c.send_command("CT", self.server.config["hostname"], msg, "1")
-        self.send_owner_command("CT", f"[{self.id}]" + self.server.config["hostname"], msg, "1")
+            c.send_packet('CT', {"name": self.server.config['hostname'], "message": msg, "is_from_server": True})
+        self.send_owner_packet('CT', {"name": f'[{self.id}]' + self.server.config['hostname'], "message": msg, "is_from_server": True})
         if relay_seethrough:
             # Clients in areas with a see-through link to this area watch its
             # passing (presence) messages without being in it. The area on the
@@ -1072,7 +1045,7 @@ class Area:
                         # already remote listening, prevents spam
                         if c in area.owners and (c.remote_listen == 3 or c.remote_listen == 2):
                             continue
-                        c.send_command("CT", f"[{self.id}] {self.name}:", msg, "1")
+                        c.send_packet('CT', {"name": f'[{self.id}] {self.name}:', "message": msg, "is_from_server": True})
         # Discord Bridgebot
         if (
             "bridgebot" in self.server.config
@@ -1114,7 +1087,11 @@ class Area:
             else:
                 msg_to_send = msg
             msg_to_send = f"{action_by}\n{msg_to_send}"
-            c.send_command(cmd, self.server.config["hostname"], msg_to_send, "1")
+            c.send_packet("CT", {
+                "name": self.server.config["hostname"],
+                "message": msg_to_send,
+                "is_from_server": True,
+            })
 
         for c in self.owners:
             if c in self.clients:
@@ -1127,7 +1104,11 @@ class Area:
                 else:
                     msg_to_send = msg
                 msg_to_send = f"{action_by}\n{msg_to_send}"
-                c.send_command(cmd, f"[{self.id}]" + self.server.config["hostname"], msg_to_send, "1")
+                c.send_packet("CT", {
+                    "name": f"[{self.id}]" + self.server.config["hostname"],
+                    "message": msg_to_send,
+                    "is_from_server": True,
+                })
 
     def send_ic(
         self,
@@ -1455,13 +1436,13 @@ class Area:
                     # Send the mesage as OOC.
                     # Woulda been nice if there was a packet to send messages to IC log
                     # without displaying it in the viewport.
-                    c.send_command("CT", f"[pos '{pos}'] {name}", msg)
+                    c.send_packet('CT', {"name": f"[pos '{pos}'] {name}", "message": msg})
                     continue
 
             # Before we send the message, if our remote_listen is different...
             if c.remote_listen in [1, 3]:
                 # Make sure to reset the BG back to normal since remote_listen IC/ALL clients might be off sync
-                c.send_command("BN", c.view_background(), "", c.area.overlay, 0)
+                c.send_bn(c.view_background(), '', c.area.overlay, 0)
             msg_to_send = msg
             if c.area != self:
                 msg_to_send = "}}}[" + str(self.id) + "] {{{" + msg
@@ -1636,7 +1617,7 @@ class Area:
             area_desc = "The lights are off, so you cannot see anything."
         elif not self.can_getarea:
             reason = ReportCardReason.NoPlayerList
-        target.send_command("LIST_REASON", reason, area_desc)
+        target.send_packet('LIST_REASON', {"reason": int(reason), "description": str(area_desc)})
 
     def broadcast_player_list(self):
         """
@@ -1704,8 +1685,8 @@ class Area:
         return_data["data"] = player_data_to_send
 
         json_data = json.dumps(return_data)
-        target.send_command("JSN", json_data)
-        target.send_command("LP", player_stuff)
+        target.send_packet('JSN', {"data": str(json_data)})
+        target.send_packet('LP', {"entries": packets.text_list(player_stuff)})
 
     def parse_msg_delay(self, msg):
         """Just returns the delay value between messages.
@@ -1883,7 +1864,7 @@ class Area:
 
         if vote_picked is None:
             self.music = ""
-            self.send_command("MC", self.music, -1, "", 1, 0, int(MusicEffect.FADE_OUT))
+            self.send_packet('MC', {"name": self.music, "char_id": int(-1), "showname": '', "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(int(MusicEffect.FADE_OUT))})
             return
 
         if vote_picked.name == self.music:
@@ -1892,36 +1873,12 @@ class Area:
         if vote_picked.client is not None:
             self.jukebox_prev_char_id = vote_picked.client.char_id
             if vote_picked.showname == "":
-                self.send_command(
-                    "MC",
-                    vote_picked.name,
-                    vote_picked.client.char_id,
-                    "",
-                    1,
-                    0,
-                    int(MusicEffect.FADE_OUT),
-                )
+                self.send_packet('MC', {"name": vote_picked.name, "char_id": int(vote_picked.client.char_id), "showname": '', "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(int(MusicEffect.FADE_OUT))})
             else:
-                self.send_command(
-                    "MC",
-                    vote_picked.name,
-                    vote_picked.client.char_id,
-                    vote_picked.showname,
-                    1,
-                    0,
-                    int(MusicEffect.FADE_OUT),
-                )
+                self.send_packet('MC', {"name": vote_picked.name, "char_id": int(vote_picked.client.char_id), "showname": vote_picked.showname, "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(int(MusicEffect.FADE_OUT))})
         else:
             self.jukebox_prev_char_id = -1
-            self.send_command(
-                "MC",
-                vote_picked.name,
-                0,
-                "The Jukebox",
-                1,
-                0,
-                int(MusicEffect.FADE_OUT),
-            )
+            self.send_packet('MC', {"name": vote_picked.name, "char_id": int(0), "showname": 'The Jukebox', "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(int(MusicEffect.FADE_OUT))})
 
         self.music_player = "The Jukebox"
         self.music_player_ipid = "has no IPID"
@@ -1960,7 +1917,7 @@ class Area:
             loop = 1
         self.music_looping = loop
         self.music_effects = effects
-        self.send_command("MC", name, cid, showname, loop, 0, effects)
+        self.send_packet('MC', {"name": name, "char_id": int(cid), "showname": showname, "looping": bool(loop), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(effects)})
 
     def can_send_message(self, client):
         """
@@ -1997,12 +1954,12 @@ class Area:
             self.hp_def = val
         elif side == 2:
             self.hp_pro = val
-        self.send_command("HP", side, val)
+        self.send_packet('HP', {"bar": "defense" if int(side) == 1 else "prosecution", "value": int(val)})
 
     def change_background_suffix(self, bg_suffix, mode=1):
         self.background_suffix = bg_suffix
         for client in self.clients:
-            client.send_command("BN", client.view_background(), client.pos, self.overlay, mode)
+            client.send_bn(client.view_background(), client.pos, self.overlay, mode)
         bridge = getattr(self.server, "gm_panel_bridge", None)
         if bridge is not None:
             bridge.on_area_background_changed(self)
@@ -2063,7 +2020,7 @@ class Area:
         self.overlay = overlay
 
         for client in self.clients:
-            client.send_command("BN", client.view_background(), client.pos, self.overlay, mode)
+            client.send_bn(client.view_background(), client.pos, self.overlay, mode)
 
         bridge = getattr(self.server, "gm_panel_bridge", None)
         if bridge is not None:
@@ -2402,15 +2359,7 @@ class Area:
             self.music_player = "The Jukebox"
             self.music_player_ipid = "has no IPID"
             self.music = song
-            self.send_command(
-                "MC",
-                song,
-                0,
-                "The Jukebox",
-                1,
-                0,
-                0,
-            )
+            self.send_packet('MC', {"name": song, "char_id": int(0), "showname": 'The Jukebox', "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(0)})
         self.minigame = ""
         self.minigame_topic = ""
         self.minigame_initiator_id = None
@@ -2629,15 +2578,7 @@ class Area:
             self.music_player = "The Jukebox"
             self.music_player_ipid = "has no IPID"
             self.music = song
-            self.send_command(
-                "MC",
-                song,
-                0,
-                "The Jukebox",
-                1,
-                0,
-                0,
-            )
+            self.send_packet('MC', {"name": song, "char_id": int(0), "showname": 'The Jukebox', "looping": bool(1), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(0)})
 
     def play_demo(self, client, evidence):
         """

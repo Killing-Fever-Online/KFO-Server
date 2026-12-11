@@ -5,6 +5,7 @@ import time
 import datetime
 import pytimeparse
 import shlex
+from server.network import packets
 
 from server import database
 from server.constants import TargetType, BroadcastType
@@ -184,10 +185,12 @@ def ooc_cmd_rollp(client, arg):
     )
     for c in client.area.owners:
         c.send_ooc(f"[{client.area.id}]{client.showname} secretly rolled {roll} out of {chosen_max}.")
-    client.area.send_owner_command(
-        f"[👉🎲] [{client.id}] {client.showname} secretly rolled:\n {roll} out of {chosen_max}."
-        + (f"\nThe total sum is {Sum}." if num_dice > 1 else "")
-    )
+    client.area.send_owner_packet("CT", {
+        "name": client.server.config["hostname"],
+        "message": f"[👉🎲] [{client.id}] {client.showname} secretly rolled:\n {roll} out of {chosen_max}."
+        + (f"\nThe total sum is {Sum}." if num_dice > 1 else ""),
+        "is_from_server": True,
+    })
     database.log_area("rollp", client, client.area, message=f"{roll} out of {chosen_max}")
 
 
@@ -1074,16 +1077,16 @@ def ooc_cmd_sfx(client, arg):
     if target_players is not None:
         for c in target_players:
             # Plays on unused music layer 3 (max channel)
-            c.send_command("MC", f"../general/{arg}", -1, "", 0, 3, 0)
+            c.send_packet('MC', {"name": f'../general/{arg}', "char_id": int(-1), "showname": '', "looping": bool(0), "channel": "ambience" if int(3) > 0 else "music", "effects": packets.music_effects(0)})
             c.send_ooc(f"[{client.id}] {client.showname} has played sfx '{arg}'.")
     else:
         for area in target_areas:
             # Plays on unused music layer 3 (max channel)
-            area.send_command("MC", f"../general/{arg}", -1, "", 0, 3, 0)
+            area.send_packet('MC', {"name": f'../general/{arg}', "char_id": int(-1), "showname": '', "looping": bool(0), "channel": "ambience" if int(3) > 0 else "music", "effects": packets.music_effects(0)})
             area.broadcast_ooc(f"[{client.id}] {client.showname} has played sfx '{arg}'.")
             for a in area.broadcast_list:
                 # Plays on unused music layer 3 (max channel)
-                a.send_command("MC", f"../general/{arg}", -1, "", 0, 3, 0)
+                a.send_packet('MC', {"name": f'../general/{arg}', "char_id": int(-1), "showname": '', "looping": bool(0), "channel": "ambience" if int(3) > 0 else "music", "effects": packets.music_effects(0)})
                 a.broadcast_ooc(f"[{client.id}] {client.showname} has played sfx '{arg}'.")
     client.set_sfx_delay()
     database.log_area("sfx", client, client.area, message=f"has played sfx {arg}")

@@ -665,13 +665,13 @@ class ScriptRunner:
         if area is None:
             return
         if "HP" in self.modified_packets:
-            area.send_command("HP", 1, area.hp_def)
-            area.send_command("HP", 2, area.hp_pro)
+            area.send_packet('HP', {"bar": "defense" if int(1) == 1 else "prosecution", "value": int(area.hp_def)})
+            area.send_packet('HP', {"bar": "defense" if int(2) == 1 else "prosecution", "value": int(area.hp_pro)})
         if "BN" in self.modified_packets:
-            area.send_command("BN", area.background, "", area.overlay, 0)
+            area.send_bn(area.background, '', area.overlay, 0)
             # Re-assert the darkness view for blinded clients, since the BN
             # above restored the area's normal background for everyone.
             for c in area.clients:
                 if c.blinded and not area.dark:
-                    c.send_command("BN", c.area.background_dark, c.pos, c.area.overlay, 0)
+                    c.send_bn(c.area.background_dark, c.pos, c.area.overlay, 0)
         self.modified_packets.clear()

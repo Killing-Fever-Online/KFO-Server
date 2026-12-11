@@ -177,18 +177,12 @@ class AOProtocol(asyncio.Protocol):
         self._register_handlers()
 
         if self.server.client_manager.check_connection_rate(self.client.ipid):
-            self.client.send_command(
-                "BD",
-                "Connection rate limit exceeded. Please try again later.",
-            )
+            self.client.send_packet('BD', {"reason": str('Connection rate limit exceeded. Please try again later.')})
             self.client.disconnect()
             return
 
         if not self.server.client_manager.new_client_preauth(self.client):
-            self.client.send_command(
-                "BD",
-                "Maximum clients reached.\nDisconnect one of your clients to continue.",
-            )
+            self.client.send_packet('BD', {"reason": str('Maximum clients reached.\nDisconnect one of your clients to continue.')})
             self.client.disconnect()
             return
 
@@ -199,7 +193,7 @@ class AOProtocol(asyncio.Protocol):
         )
 
         # Disables fantacrypt for clients older than 2.9, required for AO2-Client to send HDID.
-        self.client.send_command("decryptor", "NOENCRYPT")
+        self.client.send_packet('decryptor', {"value": str('NOENCRYPT')})
 
     def connection_lost(self, exc):
         """User disconnected
@@ -242,8 +236,7 @@ class AOProtocol(asyncio.Protocol):
             return
         # We already got an assigned hdid by the server
         if self.client.hdid != "":
-            self.client.send_command(
-                "KB", "Your HDID was sent a second time by your client.")
+            self.client.send_packet('KB', {"reason": str('Your HDID was sent a second time by your client.')})
             self.client.disconnect()
             return
         self.client.hdid = hdid
@@ -265,19 +258,15 @@ class AOProtocol(asyncio.Protocol):
                 msg += f"Until: {unban_date.humanize()}"
 
             database.log_connect(self.client, failed=True)
-            self.client.send_command("BD", msg)
+            self.client.send_packet('BD', {"reason": str(msg)})
             self.client.disconnect()
             return
         else:
             self.client.is_checked = True
 
         database.log_connect(self.client, failed=False)
-        self.client.send_command(
-            "ID", self.client.id, self.server.software, self.server.version
-        )
-        self.client.send_command(
-            "PN", self.server.player_count, self.server.config["playerlimit"]
-        )
+        self.client.send_packet('ID', {"player_id": int(self.client.id), "software": str(self.server.software), "version": str(self.server.version)})
+        self.client.send_packet('PN', {"player_count": int(self.server.player_count), "max_players": int(self.server.config['playerlimit'])})
 
     def net_cmd_id(self, packet):
         """Client version and PV
@@ -286,8 +275,7 @@ class AOProtocol(asyncio.Protocol):
         """
         # We already got an assigned version by the server
         if self.client.version != "":
-            self.client.send_command(
-                "KB", "Your client version was sent a second time by your client.")
+            self.client.send_packet('KB', {"reason": str('Your client version was sent a second time by your client.')})
             self.client.disconnect()
             return
         software = str(packet.get("software") or "")
@@ -299,7 +287,7 @@ class AOProtocol(asyncio.Protocol):
         preflist = self.client.server.supported_features.copy()
         if not self.client.area.area_manager.arup_enabled and "arup" in preflist:
             preflist.remove("arup")
-        self.client.send_command("FL", *preflist)
+        self.client.send_packet('FL', {"features": [*preflist]})
 
         # Get the list of version vars, making sure the size of the least is at least 3 args
         verlist = self.client.version.split('.')
@@ -307,7 +295,7 @@ class AOProtocol(asyncio.Protocol):
         # DRO client connected, partial DRO support
         if self.client.software == "DRO":
             # send it back to the client
-            self.client.send_command("client_version", *verlist)
+            self.client.send_packet('client_version', {"parts": packets.text_list([*verlist])})
 
         if len(verlist) == 3:
             # Get the version string
@@ -320,14 +308,14 @@ class AOProtocol(asyncio.Protocol):
 
         # Send Asset packet if asset_url is defined
         if self.server.config["asset_url"] != "":
-            self.client.send_command("ASS", self.server.config["asset_url"])
+            self.client.send_packet('ASS', {"asset_url": str(self.server.config['asset_url'])})
 
     def net_cmd_ch(self, _):
         """Reset the client drop timeout (keepalive).
 
         CHECK#%
         """
-        self.client.send_command("CHECK")
+        self.client.send_packet('CHECK', {})
         self.ping_timeout.cancel()
         self.ping_timeout = asyncio.get_running_loop().call_later(
             self.server.config["timeout"], self.client.disconnect
@@ -344,7 +332,7 @@ class AOProtocol(asyncio.Protocol):
         char_cnt = len(self.client.area.area_manager.char_list)
         evi_cnt = 0
         music_cnt = 0
-        self.client.send_command("SI", char_cnt, evi_cnt, music_cnt)
+        self.client.send_packet('SI', {"char_count": int(char_cnt), "evi_count": int(evi_cnt), "mus_count": int(music_cnt)})
 
     def net_cmd_rc(self, _):
         """Asks for the whole character list (AO2)
@@ -386,7 +374,7 @@ class AOProtocol(asyncio.Protocol):
             songs = self.server.music_list
         song_list += self.server.build_music_list(songs)
 
-        self.client.send_command("SM", *song_list)
+        self.client.send_packet('SM', {"music_list": packets.music_list([*song_list])})
 
     def net_cmd_rd(self, _):
         """Asks for server metadata(charscheck, motd etc.) and a DONE#% signal(also best packet)
@@ -708,7 +696,7 @@ class AOProtocol(asyncio.Protocol):
         if evidence < 0:
             self.client.send_ooc("Your evidence index is invalid!")
             return
-        if color < 0 or color >= 12:
+        if color < 0:
             self.client.send_ooc("Your color is invalid!")
             return
         if len(showname) > 20:
@@ -785,7 +773,7 @@ class AOProtocol(asyncio.Protocol):
             else:
                 # reset the pos dropdown to the actual pos cuz we're not allowed to swap
                 pos = self.client.pos
-                self.client.send_command("SP", pos)
+                self.client.send_packet('SP', {"side": str(pos)})
                 self.client.send_ooc(
                     "You cannot manually change your pos in this area!"
                 )
@@ -1476,10 +1464,8 @@ class AOProtocol(asyncio.Protocol):
             message = self.client.shake_message(message)
         if self.client.disemvowel:
             message = self.client.disemvowel_message(message)
-        self.client.area.send_command("CT", name, message)
-        self.client.area.send_owner_command(
-            "CT", f"[{self.client.area.id}]{name}", message
-        )
+        self.client.area.send_packet('CT', {"name": name, "message": message})
+        self.client.area.send_owner_packet('CT', {"name": f'[{self.client.area.id}]{name}', "message": message})
         webname = f"(OOC) [{self.client.id}] {name}"
         # Discord Bridgebot
         if (
@@ -1512,23 +1498,14 @@ class AOProtocol(asyncio.Protocol):
                 self.client.viewing_hub_list = True
                 preflist = self.client.server.supported_features.copy()
                 preflist.remove("arup")
-                self.client.send_command("FL", *preflist)
+                self.client.send_packet('FL', {"features": [*preflist]})
                 for hub in self.client.server.hub_manager.hubs:
                     count = 0
                     for c in hub.clients:
                         if not c.area.hide_clients and not c.hidden:
                             count = count + 1
                     hub.count = count
-                self.client.send_command(
-                    "FA",
-                    *[
-                        "🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______",
-                        *[
-                            f"[{hub.id}] {hub.name} (users: {hub.count})"
-                            for hub in self.client.server.hub_manager.hubs
-                        ],
-                    ],
-                )
+                self.client.send_packet('FA', {"areas": [*['🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______', *[f'[{hub.id}] {hub.name} (users: {hub.count})' for hub in self.client.server.hub_manager.hubs]]]})
                 return
             if song.split("\n")[0] == "🌐 Hubs 🌐":
                 # self.client.send_ooc('Switching to the list of Areas...')
@@ -1536,7 +1513,7 @@ class AOProtocol(asyncio.Protocol):
                 preflist = self.client.server.supported_features.copy()
                 if not self.client.area.area_manager.arup_enabled:
                     preflist.remove("arup")
-                self.client.send_command("FL", *preflist)
+                self.client.send_packet('FL', {"features": [*preflist]})
                 self.client.reload_area_list(self.client.local_area_list)
                 self.client.area.area_manager.send_arup_players([self.client])
                 self.client.area.area_manager.send_arup_status([self.client])
@@ -1618,8 +1595,10 @@ class AOProtocol(asyncio.Protocol):
                     self.client.send_ooc(f"Broadcasting to players {a_list}")
                 else:
                     self.client.send_ooc(f"Broadcasting to areas {a_list}")
-                self.client.area.area_manager.send_broadcast_command(
-                    self.client, "RT", *packets.rt_legacy(animation, packet.get("name", ""))
+                self.client.area.area_manager.send_broadcast_packet(
+                    self.client,
+                    "RT",
+                    {"animation": animation, **({"name": str(packet.get("name") or "")} if packet.get("name") else {})},
                 )
             except (AreaError, ValueError):
                 self.client.send_ooc(
@@ -1821,18 +1800,7 @@ class AOProtocol(asyncio.Protocol):
             self.server.webhooks.modcall(
                 char=self.client.char_name, ipid=self.client.ip, area=self.client.area
             )
-            self.server.send_all_cmd_pred(
-                "ZZ",
-                "[{} UTC] {} ({}) in hub {} [{}]{} without reason (not using 2.6?)".format(
-                    current_time,
-                    self.client.char_name,
-                    self.client.ip,
-                    self.client.area.area_manager.name,
-                    self.client.area.abbreviation,
-                    self.client.area.name,
-                ),
-                pred=lambda c: c.is_mod,
-            )
+            self.server.send_all_packet('ZZ', {"reason": str('[{} UTC] {} ({}) in hub {} [{}]{} without reason (not using 2.6?)'.format(current_time, self.client.char_name, self.client.ip, self.client.area.area_manager.name, self.client.area.abbreviation, self.client.area.name))}, pred=lambda c: c.is_mod)
         else:
             self.client.set_mod_call_delay()
             database.log_area("modcall", self.client,
@@ -1843,19 +1811,7 @@ class AOProtocol(asyncio.Protocol):
                 area=self.client.area,
                 reason=report[:100],
             )
-            self.server.send_all_cmd_pred(
-                "ZZ",
-                "[{} UTC] {} ({}) in hub {} [{}]{} with reason: {}".format(
-                    current_time,
-                    self.client.char_name,
-                    self.client.ip,
-                    self.client.area.area_manager.name,
-                    self.client.area.abbreviation,
-                    self.client.area.name,
-                    report[:100],
-                ),
-                pred=lambda c: c.is_mod,
-            )
+            self.server.send_all_packet('ZZ', {"reason": str('[{} UTC] {} ({}) in hub {} [{}]{} with reason: {}'.format(current_time, self.client.char_name, self.client.ip, self.client.area.area_manager.name, self.client.area.abbreviation, self.client.area.name, report[:100]))}, pred=lambda c: c.is_mod)
 
     def net_cmd_tt(self, packet):
         """
@@ -1884,7 +1840,7 @@ class AOProtocol(asyncio.Protocol):
         if state in (0, 1):
             clients = (c for c in self.client.area.clients if c.id != self.client.id)
             for c in clients:
-                c.send_command("TT", state, char_name, emote)
+                c.send_packet('TT', {"state": int(state), "char_name": str(char_name), "emote": str(emote)})
 
     def net_cmd_cu(self, packet):
         """

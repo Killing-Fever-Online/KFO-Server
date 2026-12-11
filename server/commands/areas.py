@@ -640,9 +640,7 @@ def ooc_cmd_pos_lock(client, arg):
 
     pos = ", ".join(str(p_lock) for p_lock in client.area.pos_lock)
     client.area.broadcast_ooc(f"Locked pos into {pos}.")
-    client.area.send_command(
-        "SD", "*".join(client.area.pos_lock)
-    )  # set that juicy pos dropdown
+    client.area.send_packet('SD', {"positions": packets.positions('*'.join(client.area.pos_lock))})  # set that juicy pos dropdown
 
 
 @mod_only(area_owners=True)
@@ -950,7 +948,7 @@ def ooc_cmd_lights(client, tog):
         pos = c.pos
         if c.area.dark:
             pos = client.area.pos_dark
-        c.send_command("BN", c.view_background(), pos, c.area.overlay)
+        c.send_bn(c.view_background(), pos, c.area.overlay, 1)
     client.send_ooc(f"This area is {stat} dark.")
     client.area.broadcast_evidence_list()
     client.server.player_state_observer.refresh_hub(client.area.area_manager)

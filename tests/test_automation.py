@@ -167,9 +167,6 @@ class FakeBroadcastArea:
         self.evi_list = EvidenceList()
         self.links = {}
 
-    def send_command(self, cmd, *args):
-        self.sent.append((cmd,) + tuple(args))
-
     def send_packet(self, header, packet, extras=None, targets=None):
         if header == "CT":
             self.sent.append(("CT", packet["name"], packet["message"]))
@@ -866,11 +863,11 @@ def test_remote_client_excluded_from_player_list(make_area, monkeypatch):
 
     sent = []
     target = FakeTarget()
-    target.send_command = lambda cmd, *args: sent.append((cmd, args))
+    target.send_packet = lambda header, packet: sent.append((header, packet))
 
     area.broadcast_player_list_to_target(target)
 
-    jsn = json_module.loads(sent[0][1][0])
+    jsn = json_module.loads(sent[0][1]["data"])
     assert [str(c["id"]) for c in jsn["data"]] == ["1"]
 
 
@@ -881,12 +878,11 @@ def test_remote_client_ms_interception_tolerates_string_cid(monkeypatch):
         id=0,
         name="x",
         clients=set(),
-        area_manager=SimpleNamespace(char_list=["Char0"]),
+        area_manager=SimpleNamespace(id=0, name="hub", char_list=["Char0"]),
     )
+    rc.add_listener(lambda entry: None)
 
-    args = [str(i) for i in range(17)]
-    args[8] = "-1"
-    rc.send_command("MS", *args)  # must not raise TypeError
+    rc._notify_ic({"char_id": "-1", "message": "hi", "showname": "", "text_color": "0"})
 
     assert rc.area.area_manager.char_list == ["Char0"]
 
@@ -1342,7 +1338,7 @@ def test_area_kick_ignores_remote_clients(monkeypatch):
     gm.is_mod = True
     gm.area = area2
     gm.send_ooc = output.append
-    gm.send_command = lambda *a, **k: None
+    gm.send_packet = lambda *a, **k: None
 
     commands.call(gm, "area_kick", "***")
 
@@ -1379,7 +1375,7 @@ def test_stop_demo_stops_area_and_all_hub_demos(monkeypatch):
     gm.showname = "GM"
     gm.char_id = 0
     gm.area = area1
-    gm.send_command = lambda *a, **k: None
+    gm.send_packet = lambda *a, **k: None
     area1.clients.add(gm)
     manager.owners.add(gm)
 

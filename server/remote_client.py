@@ -67,7 +67,8 @@ class RemoteClient(ClientManager.Client):
 
         # Event listeners: list of callbacks for OOC/IC monitoring
         self._listeners = []
-        self._monitors_self_intercept = False
+        # Let the base Client forward its own CT/MS packets to our listeners.
+        self._monitors_self_intercept = True
         self._in_area = False
 
     def __enter__(self):
@@ -125,64 +126,6 @@ class RemoteClient(ClientManager.Client):
 
     def send_ooc(self, msg):
         self.output.append(msg)
-
-    def send_command(self, command, *args):
-        """Intercept CT/MS packets and notify listeners."""
-        if command == "CT" and len(args) >= 2:
-            name = str(args[0]).replace("<dollar>", "$")
-            msg = str(args[1]) if len(args) > 1 else ""
-            entry = {
-                "type": "ooc",
-                "area_id": self.area.id if self.area else -1,
-                "area_name": self.area.name if self.area else "?",
-                "name": name,
-                "msg": msg,
-                "ts": time.time(),
-            }
-            for cb in list(self._listeners):
-                try:
-                    cb(entry)
-                except Exception:
-                    pass
-
-        elif command == "MS" and len(args) >= 16:
-            text = str(args[4]) if len(args) > 4 else ""
-            showname = str(args[15]) if len(args) > 15 else ""
-            cid = args[8] if len(args) > 8 else -1
-            color = args[14] if len(args) > 14 else 0
-            # Look up char folder name and client id
-            char_name = ""
-            client_id = -1
-            if self.area:
-                for c in self.area.clients:
-                    if c.char_id == cid:
-                        client_id = c.id
-                        char_name = getattr(c, 'char_name', '')
-                        break
-                if not char_name:
-                    try:
-                        char_name = self.area.area_manager.char_list[cid]
-                    except (IndexError, KeyError, TypeError, AttributeError):
-                        pass
-            entry = {
-                "type": "ic",
-                "area_id": self.area.id if self.area else -1,
-                "area_name": self.area.name if self.area else "?",
-                "text": text,
-                "showname": showname,
-                "client_id": client_id,
-                "char_name": char_name,
-                "color": color,
-                "ts": time.time(),
-            }
-            for cb in list(self._listeners):
-                try:
-                    cb(entry)
-                except Exception:
-                    pass
-
-        # Let parent build the packet and send to the silent transport
-        super().send_command(command, *args)
 
     def disconnect(self):
         self.leave_area()

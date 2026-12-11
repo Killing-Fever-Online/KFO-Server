@@ -85,6 +85,7 @@ def test_every_custom_header_has_a_vector():
 
 SEND_RE = re.compile(
     r"""send_command\(\s*["']([A-Za-z_]+)["']"""
+    r"""|send_packet\(\s*["']([A-Za-z_]+)["']"""
     r"""|\.send\.([A-Za-z_]+)\("""
     r"""|send_custom\(\s*["']([A-Za-z_]+)["']"""
 )
@@ -128,6 +129,22 @@ def test_ms_inbound_accepts_kfo_custom_slots():
     assert decoded["shout_modifier"] == "4&TAKE THAT"
     assert packets.legacy_button(decoded["shout_modifier"]) == "4<and>TAKE THAT"
     assert packets.enum_position(packets.TEXT_COLORS, decoded["text_color"]) == 10
+
+
+def test_ms_unbound_colour_indexes_survive():
+    """2.8+ colours are theme-defined: raw indices must pass through, not clamp."""
+    assert packets.text_color("white") == "0"
+    assert packets.text_color("rainbow") == "9"
+    assert packets.text_color(12) == "12"
+    assert packets.text_color("12") == "12"
+    assert packets.enum_position(packets.TEXT_COLORS, "12") == 12
+
+    vector = next(vector for vector in VECTORS if vector["header"] == "MS" and vector["direction"] != "c2s")
+    packet = {**vector["packet"], "text_color": "12"}
+    wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
+    assert "#12#" in wire
+    decoded = aolib.wire.decode(packets.MS_TO_CLIENT, wire)
+    assert decoded["text_color"] == "12"
 
 
 def test_ms_frame_extras_capture_triplex_and_video():

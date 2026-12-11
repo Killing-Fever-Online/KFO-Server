@@ -1,4 +1,5 @@
 from server.exceptions import ClientError, AreaError, ArgumentError, ServerError
+from server.network import packets
 from server.area import Area
 from server.timer import Timer
 from server.remote_client import RemoteClient
@@ -203,7 +204,7 @@ class AreaManager:
             client.char_select()
 
     def send_characters(self, client):
-        client.send_command("SC", *self.char_list)
+        client.send_packet('SC', {"char_data": packets.char_data([*self.char_list])})
 
     def is_valid_char_id(self, char_id):
         """
@@ -611,37 +612,36 @@ class AreaManager:
                 area_list.append(area)
         return area_list
 
-    def send_command(self, cmd, *args):
+    def send_packet(self, header, packet):
         """
-        Broadcast an AO-compatible command to all areas and all clients in those areas.
+        Broadcast a typed packet to all areas and all clients in those areas.
         """
         for area in self.areas:
-            area.send_command(cmd, *args)
+            area.send_packet(header, packet)
 
-    def send_remote_command(self, area_list, cmd, *args):
+    def send_remote_packet(self, area_list, header, packet):
         """
-        Broadcast an AO-compatible command to a specified
-        list of areas and their owners.
+        Broadcast a typed packet to a specified list of areas and their owners.
         :param area_list: list of areas
-        :param cmd: command name
-        :param *args: command arguments
+        :param header: packet header
+        :param packet: typed packet dict
         """
         for a in area_list:
-            a.send_command(cmd, *args)
-            a.send_owner_command(cmd, *args)
+            a.send_packet(header, packet)
+            a.send_owner_packet(header, packet)
 
-    def send_broadcast_command(self, client, cmd, *args):
+    def send_broadcast_packet(self, client, header, packet):
         """
-        Broadcast an AO-compatible command to a client's broadcast targets.
+        Broadcast a typed packet to a client's broadcast targets.
         :param client: client whose broadcast list to use
-        :param cmd: command name
-        :param *args: command arguments
+        :param header: packet header
+        :param packet: typed packet dict
         """
         if client.broadcast_type == BroadcastType.PLAYER:
             for c in client.broadcast_list:
-                c.send_command(cmd, *args)
+                c.send_packet(header, packet)
         else:
-            self.send_remote_command(client.broadcast_list, cmd, *args)
+            self.send_remote_packet(client.broadcast_list, header, packet)
 
     def send_timer_set_time(self, timer_id=None, new_time=None, start=False):
         """Broadcast a timer to all areas in this hub."""
@@ -656,22 +656,22 @@ class AreaManager:
     def broadcast_ooc(self, msg):
         """Broadcast an OOC message to all areas in this hub."""
         for area in self.areas:
-            area.send_command("CT", area.server.config["hostname"], msg, "1")
+            area.send_packet('CT', {"name": area.server.config['hostname'], "message": msg, "is_from_server": True})
 
     def update_subtheme(self, client):
         # GM is DRO client's "gamemode"
-        client.send_command("GM", self.subtheme)
+        client.send_packet('GM', {"subtheme": str(self.subtheme)})
         # Set the time of day as well
-        client.send_command("TOD", self.time_of_day)
+        client.send_packet('TOD', {"time": str(self.time_of_day)})
         
         # AO portion
         if client.subtheme != self.subtheme or client.time_of_day != self.time_of_day:
             # ST is Subtheme, AO lacks time of day equivalent.
             # Therefore treat Time of Day as the override...
             if self.time_of_day != "":
-                client.send_command("ST", self.time_of_day, "1")
+                client.send_packet('ST', {"subtheme": str(self.time_of_day), "reload": packets.st_reload('1')})
             else:
-                client.send_command("ST", self.subtheme, "1")
+                client.send_packet('ST', {"subtheme": str(self.subtheme), "reload": packets.st_reload('1')})
         client.subtheme = self.subtheme
         
     def broadcast_subtheme(self):

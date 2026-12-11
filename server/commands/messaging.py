@@ -23,8 +23,8 @@ def message_areas_cm(client, areas, message):
             client.send_ooc(f"You are not a CM in {a.name}!")
             return
         name = f"[CM] {client.name}"
-        a.send_command("CT", name, message)
-        a.send_owner_command("CT", name, message)
+        a.send_packet('CT', {"name": name, "message": message})
+        a.send_owner_packet('CT', {"name": name, "message": message})
         database.log_area("chat.cm", client, a, message=message)
 
 
@@ -60,7 +60,7 @@ def ooc_cmd_h(client, arg):
 
     name = f"{prefix}{client.name}"
     for area in client.area.area_manager.areas:
-        area.send_command("CT", f"<dollar>HUB|{name}", arg, "0")
+        area.send_packet('CT', {"name": f'<dollar>HUB|{name}', "message": arg, "is_from_server": '0' == "1"})
     database.log_area("chat.hub", client, client.area, message=arg)
 
 
@@ -86,12 +86,7 @@ def ooc_cmd_announce(client, arg):
     """
     if len(arg) == 0:
         raise ArgumentError("Can't send an empty message.")
-    client.server.send_all_cmd_pred(
-        "CT",
-        client.server.config["hostname"],
-        f"=== Announcement ===\r\n{arg}\r\n==================",
-        "1",
-    )
+    client.server.send_all_packet('CT', {"name": client.server.config['hostname'], "message": f'=== Announcement ===\r\n{arg}\r\n==================', "is_from_server": True})
     database.log_area("chat.announce", client, client.area, message=arg)
 
 

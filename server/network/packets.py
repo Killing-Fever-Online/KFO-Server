@@ -160,7 +160,17 @@ def flip(value: Any) -> str:
 
 
 def text_color(value: Any) -> str:
-    return enum_name(TEXT_COLORS, value, "white")
+    """KFO text colours are unbound (theme-defined since 2.8): keep raw indices."""
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, int):
+        return str(value)
+    text = str(value).strip()
+    if text in TEXT_COLORS:
+        return str(TEXT_COLORS.index(text))
+    if text.lstrip("-").isdigit():
+        return text
+    return "0"
 
 
 def offset(value: Any) -> Dict[str, Any]:
@@ -246,9 +256,8 @@ def _widen_ms(schema: Dict[str, Any], inbound: bool = False) -> Dict[str, Any]:
     props = schema["properties"]
     props["side"] = {"type": "string", "description": "Position name; KFO allows custom positions."}
     props["shout_modifier"] = {"type": "string", "description": "Shout selector; KFO allows custom objections."}
-    if inbound:
-        # KFO clients send raw colour indices, including the legacy 10/11.
-        props["text_color"] = {"type": "string", "description": "Text colour; KFO also sends raw indices."}
+    # Colours are unbound: the client theme decides. KFO passes raw indices.
+    props["text_color"] = {"type": "string", "description": "Colour index; theme-defined, unbounded."}
     return schema
 
 
@@ -301,19 +310,6 @@ def ms_split(stored: Dict[str, Any]) -> tuple:
 
 RT_NAMES = {"testimony1": "witness_testimony", "testimony2": "cross_examination", "judgeruling": "not_guilty"}
 
-RT_LEGACY = {
-    "witness_testimony": ("testimony1",),
-    "end_animation": ("testimony1", "1"),
-    "cross_examination": ("testimony2",),
-    "not_guilty": ("judgeruling", "0"),
-    "guilty": ("judgeruling", "1"),
-}
-
-
-def rt_legacy(animation: Any, name: Any = "") -> tuple:
-    """Map a decoded RT animation back onto KFO's legacy positional pair."""
-    return RT_LEGACY.get(str(animation), (str(name),))
-
 
 def rt_args(name: Any, variant: Any = None) -> tuple:
     """Map a legacy RT wire pair onto (animation, custom name)."""
@@ -335,7 +331,7 @@ def _int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _music_effects(value: Any) -> Dict[str, bool]:
+def music_effects(value: Any) -> Dict[str, bool]:
     bits = _int(value, 0)
     return {"fade_in": bool(bits & 1), "fade_out": bool(bits & 2), "sync_position": bool(bits & 4)}
 
@@ -359,7 +355,7 @@ def from_positional(header: str, args: list) -> tuple:
             "showname": str(arg(2)),
             "looping": str(arg(3, "0")) not in ("0", ""),
             "channel": "ambience" if _int(arg(4, 0)) > 0 else "music",
-            "effects": _music_effects(arg(5, 0)),
+            "effects": music_effects(arg(5, 0)),
         }, {}
     if header == "BN":
         return {"background": str(arg(0)), "position": str(arg(1))}, {"overlay": str(arg(2)), "mode": _int(arg(3, 1), 1)}
@@ -383,104 +379,57 @@ TIMER_COMMANDS = ("start", "pause", "show", "hide")
 AREA_UPDATE_TYPES = ("player_count", "status", "case_manager", "locked")
 
 
-def from_args(header: str, args: tuple) -> tuple:
-    """Convert a legacy positional send_command call into (packet, extras)."""
-    args = tuple(args)
+def positions(value: Any) -> List[str]:
+    """Split KFO's ``pos1*pos2`` position-lock slot."""
+    if isinstance(value, (list, tuple)):
+        return [str(pos) for pos in value]
+    text = str(value or "")
+    return text.split("*") if text else []
 
-    def arg(index, default=""):
-        return args[index] if index < len(args) else default
 
-    def text_list(values):
+def text_list(values: Any) -> List[str]:
+    if isinstance(values, (list, tuple, set)):
         return [str(value) for value in values]
+    return [str(values)]
 
-    def flatten(values):
-        if len(values) == 1 and isinstance(values[0], (list, tuple, set)):
-            return list(values[0])
-        return list(values)
 
-    if header in ("MS", "RT", "BN", "CT", "MC", "HP", "JD", "GM", "ST"):
-        return from_positional(header, list(args))
-    if header in ("KK", "KB", "BD", "BB", "ZZ", "SP", "ASS", "JSN", "TOD"):
-        field = {
-            "KK": "reason", "KB": "reason", "BD": "reason", "BB": "message", "ZZ": "reason",
-            "SP": "side", "ASS": "asset_url", "JSN": "data", "TOD": "time",
-        }[header]
-        return {field: str(arg(0))}, {}
-    if header == "FL":
-        return {"features": text_list(flatten(args))}, {}
-    if header == "FA":
-        return {"areas": text_list(flatten(args))}, {}
-    if header in ("SM", "FM"):
-        return {"music_list": [{"name": str(name)} for name in flatten(args)]}, {}
-    if header == "SC":
-        return {"char_data": [{"name": str(name)} for name in flatten(args)]}, {}
-    if header == "SI":
-        return {"char_count": _int(arg(0)), "evi_count": _int(arg(1)), "mus_count": _int(arg(2))}, {}
-    if header == "PN":
-        return {"player_count": _int(arg(0)), "max_players": _int(arg(1)), "server_description": str(arg(2))}, {}
-    if header == "ID":
-        return {"player_id": _int(arg(0)), "software": str(arg(1)), "version": str(arg(2))}, {}
-    if header == "decryptor":
-        return {"value": str(arg(0))}, {}
-    if header == "PR":
-        return {"id": _int(arg(0)), "type": "remove" if str(arg(1)) == "1" else "add"}, {}
-    if header == "PU":
-        return {"id": _int(arg(0)), "type": str(_int(arg(1))), "data": str(arg(2))}, {}
-    if header == "PV":
-        return {"player_id": _int(arg(0)), "char_id": _int(arg(2))}, {}
-    if header == "CharsCheck":
-        return {"taken": ["taken" if _int(value) != 0 else "free" for value in flatten(args)]}, {}
-    if header == "LE":
-        evidence = []
-        for entry in args:
-            parts = list(entry) if isinstance(entry, (tuple, list)) else [str(entry)]
-            parts += [""] * (3 - len(parts))
-            evidence.append({"name": str(parts[0]), "description": str(parts[1]), "image": str(parts[2])})
-        return {"evidence": evidence}, {}
-    if header == "ARUP":
-        kind = _int(arg(0))
-        values = list(args[1:])
-        if kind == 0:
-            values = [_int(value) for value in values]
-        else:
-            values = text_list(values)
-        return {"update_type": AREA_UPDATE_TYPES[kind] if 0 <= kind < 4 else "status", "update_data": values}, {}
-    if header == "TI":
-        return {"timer_id": _int(arg(0)), "command": TIMER_COMMANDS[_int(arg(1))] if _int(arg(1)) in range(4) else "start",
-                "time": _int(arg(2))}, {}
-    if header == "CU":
-        return {"authority": _int(arg(0)), "action": _int(arg(1)), "char_name": str(arg(2)), "link": str(arg(3))}, {}
-    if header == "TT":
-        return {"state": _int(arg(0)), "char_name": str(arg(1)), "emote": str(arg(2))}, {}
-    if header == "SD":
-        joined = str(arg(0))
-        return {"positions": joined.split("*") if joined else []}, {}
-    if header == "LP":
-        entries = args[0] if len(args) == 1 and isinstance(args[0], (list, tuple)) else args
-        return {"entries": text_list(entries)}, {}
-    if header == "LIST_REASON":
-        return {"reason": _int(arg(0)), "description": str(arg(1))}, {}
-    if header == "MM":
-        return {"mode": _int(arg(0))}, {}
-    if header == "client_version":
-        return {"parts": text_list(flatten(args))}, {}
-    if header == "TST":
-        return {"timer_id": _int(arg(0)), "time": _int(arg(1))}, {}
-    if header == "TSR":
-        return {"timer_id": _int(arg(0)), "format": str(arg(1))}, {}
-    if header in ("TR", "TP"):
-        return {"timer_id": _int(arg(0))}, {}
-    if header == "TSS":
-        return {"timer_id": _int(arg(0)), "step_length": _int(arg(1))}, {}
-    if header == "TSF":
-        return {"timer_id": _int(arg(0)), "interval": _int(arg(1))}, {}
-    if header == "TIN":
-        return {"timer_id": _int(arg(0)), "interval": _int(arg(1))}, {}
-    if header == "TF":
-        return {"timer_id": _int(arg(0)), "format": str(arg(1)), "time": _int(arg(2))}, {}
-    if header in ("ackMS", "joined_area", "CHECK", "DONE"):
-        return {}, {}
-    raise KeyError(header)
+def music_list(names: Any) -> List[Dict[str, str]]:
+    return [{"name": str(name)} for name in names]
+
+
+def char_data(names: Any) -> List[Dict[str, str]]:
+    return [{"name": str(name)} for name in names]
+
+
+def chars_check(values: Any) -> List[str]:
+    return ["taken" if _int(value) != 0 else "free" for value in values]
+
+
+def evidence_list(entries: Any) -> List[Dict[str, str]]:
+    evidence = []
+    for entry in entries:
+        parts = list(entry) if isinstance(entry, (tuple, list)) else [str(entry)]
+        parts += [""] * (3 - len(parts))
+        evidence.append({"name": str(parts[0]), "description": str(parts[1]), "image": str(parts[2])})
+    return evidence
+
+
+def jd_state(value: Any) -> str:
+    return {"-1": "by_position", "0": "hidden", "1": "shown"}.get(str(value), "by_position")
+
+
+def st_reload(value: Any) -> bool:
+    return str(value).strip() in ("1", "true")
+
+
+def arup(values: list) -> Dict[str, Any]:
+    """Build a typed ARUP packet from ``[kind, *data]``."""
+    kind = _int(values[0])
+    data = [int(value) for value in values[1:]] if kind == 0 else [str(value) for value in values[1:]]
+    return {
+        "update_type": AREA_UPDATE_TYPES[kind] if 0 <= kind < 4 else "status",
+        "update_data": data,
+    }
 
 
 def ms_packet(msg_type, pre, folder, anim, text, pos, sfx, emote_mod, cid, sfx_delay, button,

@@ -82,7 +82,7 @@ class PlayerStateObserver:
                 self.send_player_state(viewer, client)
                 viewer.player_list_ids.add(client.id)
         elif present:
-            viewer.send_command("PR", client.id, self.REMOVE)
+            viewer.send_packet('PR', {"id": int(client.id), "type": "remove" if str(self.REMOVE) == "1" else "add"})
             viewer.player_list_ids.discard(client.id)
 
     def _sync_viewer(self, viewer):
@@ -90,7 +90,7 @@ class PlayerStateObserver:
         desired = self._desired_ids(viewer)
 
         for player_id in viewer.player_list_ids - desired:
-            viewer.send_command("PR", player_id, self.REMOVE)
+            viewer.send_packet('PR', {"id": int(player_id), "type": "remove" if str(self.REMOVE) == "1" else "add"})
         viewer.player_list_ids.intersection_update(desired)
 
         for other in self._recipients(viewer.area.area_manager):
@@ -112,7 +112,7 @@ class PlayerStateObserver:
     def _clear_player_list(self, viewer):
         """Forget everything the viewer has listed, removing each row."""
         for player_id in list(viewer.player_list_ids):
-            viewer.send_command("PR", player_id, self.REMOVE)
+            viewer.send_packet('PR', {"id": int(player_id), "type": "remove" if str(self.REMOVE) == "1" else "add"})
         viewer.player_list_ids.clear()
 
     def unregister_client(self, client):
@@ -121,13 +121,13 @@ class PlayerStateObserver:
             return
         for target in self._recipients(client.area.area_manager):
             if client.id in target.player_list_ids:
-                target.send_command("PR", client.id, self.REMOVE)
+                target.send_packet('PR', {"id": int(client.id), "type": "remove" if str(self.REMOVE) == "1" else "add"})
                 target.player_list_ids.discard(client.id)
         client.player_list_ids.clear()
 
     def send_player_state(self, target, client):
         """Send every field of a single player to one target."""
-        target.send_command("PR", client.id, self.ADD)
+        target.send_packet('PR', {"id": int(client.id), "type": "remove" if str(self.ADD) == "1" else "add"})
         self.update_player_state(target, client)
 
     def update_player_state(self, viewer, target):
@@ -137,19 +137,16 @@ class PlayerStateObserver:
         if self._allowed(viewer):
             format += ": {username}"
             target_name = target.name
-        viewer.send_command("PU", target.id, self.NAME, target_name)
-        viewer.send_command("PU", target.id, self.CHARACTER, target.f_char_name)
-        viewer.send_command("PU", target.id,
-                            self.CHARACTER_NAME, target.showname)
-        viewer.send_command("PU", target.id, self.AREA_ID,
-                            self.get_area_id(viewer, target))
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.NAME), "data": target_name})
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.CHARACTER), "data": target.f_char_name})
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.CHARACTER_NAME), "data": target.showname})
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.AREA_ID), "data": self.get_area_id(viewer, target)})
         # Send explicit category name so swapping between hub/area list doesn't screw things up
-        viewer.send_command("PU", target.id, self.CATEGORY_NAME,
-                            f"[{target.area.id}] {target.area.name}")
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.CATEGORY_NAME), "data": f'[{target.area.id}] {target.area.name}'})
         desc = target.desc
         if target.iniswap != "":
             desc = f"[Char Folder: {target.char_name}]\n{desc}"
-        viewer.send_command("PU", target.id, self.DESC, desc)
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.DESC), "data": desc})
         info = ""
         if target in target.area.afkers:
             info += "💤"
@@ -170,7 +167,7 @@ class PlayerStateObserver:
             format = f"{info}{format}"
         if viewer.following == target:
             format += " 👣"
-        viewer.send_command("PU", target.id, self.FORMAT, format)
+        viewer.send_packet('PU', {"id": int(target.id), "type": str(self.FORMAT), "data": format})
         self.send_command_list(viewer, target)
 
     def send_command_list(self, target, client):
@@ -239,7 +236,7 @@ class PlayerStateObserver:
             else:
                 command_list.append("Sneak{}/sneak {id}")
 
-        target.send_command("PU", client.id, self.COMMANDS, '&'.join(command_list))
+        target.send_packet('PU', {"id": int(client.id), "type": str(self.COMMANDS), "data": '&'.join(command_list)})
 
     def get_area_id(self, target, client):
         """
@@ -266,7 +263,7 @@ class PlayerStateObserver:
             # Drop the client from old-hub viewers.
             for viewer in self._recipients(old_hub):
                 if client.id in viewer.player_list_ids:
-                    viewer.send_command("PR", client.id, self.REMOVE)
+                    viewer.send_packet('PR', {"id": int(client.id), "type": "remove" if str(self.REMOVE) == "1" else "add"})
                     viewer.player_list_ids.discard(client.id)
             # Clear the moving client's old-hub view.
             self._clear_player_list(client)
