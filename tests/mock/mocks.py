@@ -1,6 +1,8 @@
 import asyncio
 from typing import Callable, Optional
 
+import aolib
+
 
 class MockClient:
     """
@@ -17,6 +19,17 @@ class MockClient:
         # Optional references the real server might add; kept for parity
         self.server = None
         self.area = None
+        self.is_checked = False
+        self.hdid = ""
+        self.version = ""
+        self.software = ""
+        self.is_mod = False
+        self.has_multilayer_audio = False
+        self.evi_list = []
+        self.ao = aolib.client(aolib.SessionConfig(send=self._write_wire))
+
+    def _write_wire(self, wire: str) -> None:
+        self.transport.write(wire.encode("utf-8"))
 
     def send_command(self, command: str, *args) -> None:
         """Encode and write an AO-style command to the transport.

@@ -12,6 +12,8 @@ import unicodedata
 import traceback
 import logging
 
+import aolib
+
 logger = logging.getLogger("aoprotocol")
 
 
@@ -88,20 +90,67 @@ class AOProtocol(asyncio.Protocol):
             logger.debug("Buffer overflow from %s with %s", ipid, len(buf))
             return
         self.buffer = buf
-        for msg in self.get_messages():
-            if len(msg) < 2:
-                continue
+        for frame in self.get_frames():
+            self._receive_frame(frame)
+
+    def _receive_frame(self, frame):
+        """Dispatch one raw frame: MS uses KFO's widened schema, the rest aolib."""
+        frame = self._normalize_frame(frame)
+        if frame.startswith("MS#"):
+            extras = self._ms_frame_extras(frame)
             try:
-                cmd, *args = msg.split("#")
-                self.net_cmd_dispatcher[cmd](self, args)
-            except KeyError:
-                logger.debug(
-                    "Unknown incoming message from %s: %s", ipid, msg)
-            except Exception:
-                logger.exception("Unhandled exception processing packet from %s", ipid)
-                self.client.send_command("KK", "An internal server error occurred. Please reconnect.")
-                self.client.disconnect()
-                raise
+                packet = aolib.wire.decode(packets.MS_TO_SERVER, frame)
+            except Exception as exc:  # noqa: BLE001 - routed to the client hook
+                self.client._ao_decode_error("MS", exc, frame)
+                return
+            packet.update(extras)
+            self.net_cmd_ms(packets.to_positional("MS", packet))
+            return
+        self.client.ao.receive(frame)
+
+    @staticmethod
+    def _normalize_frame(frame):
+        """Map legacy desk-mod names (webAO sends 'chat') onto the wire enum."""
+        if frame.startswith("MS#"):
+            head, _, rest = frame[3:].partition("#")
+            if head == "chat":
+                return f"MS#1#{rest}"
+        return frame
+
+    @staticmethod
+    def _ms_frame_extras(frame):
+        """Pull KFO's trailing triplex/video slots the spec cannot model."""
+        body = frame[:-1] if frame.endswith("%") else frame
+        if body.endswith("#"):
+            body = body[:-1]
+        args = body.split("#")[1:]
+        if len(args) < 27:
+            return {}
+        extras = {"third_charid": args[26]}
+        if len(args) > 27:
+            extras["video"] = args[27]
+        return extras
+
+    def _register_handlers(self):
+        session = self.client.ao
+        for header, handler in self.net_cmd_dispatcher.items():
+            callback = (
+                lambda packet, header=header, handler=handler: self._run_handler(header, handler, packet)
+            )
+            if header == "MS":
+                session.on.MS(self._on_ms_packet)
+            elif header in packets.CUSTOM_HEADERS:
+                session.on_custom(header, callback)
+            else:
+                getattr(session.on, header)(callback)
+
+    def _run_handler(self, header, handler, packet):
+        handler(self, packets.to_positional(header, packet))
+
+    def _on_ms_packet(self, packet):
+        extras = packet.pop("$extras", None) or {}
+        packet.update(extras)
+        self.net_cmd_ms(packets.to_positional("MS", packet))
 
     def connection_made(self, transport):
         """Called upon a new client connecting
@@ -122,7 +171,8 @@ class AOProtocol(asyncio.Protocol):
                     "Global connection rate limit exceeded (%d connections/sec)",
                     len(self.server._conn_times),
                 )
-                transport.write(b"BD#Server is experiencing high connection volume. Please try again later.#%")
+                reason = "Server is experiencing high connection volume. Please try again later."
+                transport.write(aolib.wire.encode(aolib.wire.s2c_schemas["BD"], {"reason": reason}, "fanta").encode("utf-8"))
                 transport.close()
                 return
 
@@ -132,6 +182,8 @@ class AOProtocol(asyncio.Protocol):
             print(traceback.format_exc())
             transport.close()
             return
+
+        self._register_handlers()
 
         if self.server.client_manager.check_connection_rate(self.client.ipid):
             self.client.send_command(
@@ -170,16 +222,21 @@ class AOProtocol(asyncio.Protocol):
         if self.ping_timeout is not None:
             self.ping_timeout.cancel()
 
-    def get_messages(self):
-        """Parses out full messages from the buffer.
-
-        :return: yields messages
-
-        """
-        while "#%" in self.buffer:
-            spl = self.buffer.split("#%", 1)
-            self.buffer = spl[1]
-            yield spl[0]
+    def get_frames(self):
+        """Yield complete frames: FantaCode ends at '#%', JSON at a newline."""
+        while True:
+            if self.buffer.startswith("{"):
+                idx = self.buffer.find("\n")
+                if idx < 0:
+                    return
+                yield self.buffer[:idx].strip()
+                self.buffer = self.buffer[idx + 1:]
+            else:
+                idx = self.buffer.find("#%")
+                if idx < 0:
+                    return
+                yield self.buffer[:idx + 2]
+                self.buffer = self.buffer[idx + 2:]
 
     def validate_net_cmd(self, args, *types, needs_auth=True):
         """Makes sure the net command's arguments match expectations.
