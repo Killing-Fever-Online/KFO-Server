@@ -85,7 +85,7 @@ class AOProtocol(asyncio.Protocol):
             self._receive_frame(frame)
 
     def _receive_frame(self, frame):
-        """Dispatch one raw frame: MS uses KFO's widened schema, the rest aolib."""
+        """Dispatch one raw frame: MS/RT keep KFO's legacy arg shapes, the rest aolib."""
         frame = self._normalize_frame(frame)
         if frame.startswith("MS#"):
             extras = self._ms_frame_extras(frame)
@@ -96,6 +96,16 @@ class AOProtocol(asyncio.Protocol):
                 return
             packet.update(extras)
             self.net_cmd_ms(packet)
+            return
+        if frame.startswith("RT#"):
+            try:
+                packet = aolib.wire.decode(aolib.wire.c2s_schemas["RT"], frame)
+            except Exception as exc:  # noqa: BLE001 - routed to the client hook
+                self.client._ao_decode_error("RT", exc, frame)
+                return
+            # Relayed RT frames must keep the client's original arity.
+            packet["legacy_args"] = tuple(frame[:-2].split("#")[1:])
+            self.net_cmd_rt(packet)
             return
         self.client.ao.receive(frame)
 
@@ -1573,6 +1583,7 @@ class AOProtocol(asyncio.Protocol):
             )
             return
         animation = str(packet.get("animation") or "")
+        legacy_args = packet.get("legacy_args")
         if animation in ("witness_testimony", "end_animation"):
             sign = "WT"
         elif animation == "cross_examination":
@@ -1598,7 +1609,11 @@ class AOProtocol(asyncio.Protocol):
                 self.client.area.area_manager.send_broadcast_packet(
                     self.client,
                     "RT",
-                    {"animation": animation, **({"name": str(packet.get("name") or "")} if packet.get("name") else {})},
+                    {
+                        "animation": animation,
+                        **({"name": str(packet.get("name") or "")} if packet.get("name") else {}),
+                        **({"legacy_args": tuple(legacy_args)} if legacy_args else {}),
+                    },
                 )
             except (AreaError, ValueError):
                 self.client.send_ooc(
@@ -1606,7 +1621,7 @@ class AOProtocol(asyncio.Protocol):
                 )
                 return
 
-        self.client.area.send_rt(animation, str(packet.get("name") or ""))
+        self.client.area.send_rt(animation, str(packet.get("name") or ""), legacy_args=legacy_args)
         self.client.area.add_to_judgelog(self.client, f"used {sign}")
         database.log_area("wtce", self.client, self.client.area, message=sign)
 
