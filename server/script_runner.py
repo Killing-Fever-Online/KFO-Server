@@ -61,14 +61,56 @@ INSTRUCTION_KEYWORDS = ("wait", "set", "get", "concat", "if", "label", "goto", "
 # Symbolic spellings of the `if` operators; both forms are accepted.
 _IF_ALIASES = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 
-# Comparison operators for the `if` instruction.
+# Comparison operators for the `if` instruction. Both sides must be the same
+# kind (two numbers or two strings); mixing them stops the script with an error.
+def _compare(left, right):
+    """Return both operands coerced for comparison, or raise TypeError."""
+    left_num = isinstance(left, (int, float)) and not isinstance(left, bool)
+    right_num = isinstance(right, (int, float)) and not isinstance(right, bool)
+    if left_num and right_num:
+        return left, right
+    if left_num != right_num:
+        raise TypeError("cannot compare a number and a string")
+    return str(left), str(right)
+
+
+def _if_eq(a, b):
+    left, right = _compare(a, b)
+    return left == right
+
+
+def _if_ne(a, b):
+    left, right = _compare(a, b)
+    return left != right
+
+
+def _if_lt(a, b):
+    left, right = _compare(a, b)
+    return left < right
+
+
+def _if_gt(a, b):
+    left, right = _compare(a, b)
+    return left > right
+
+
+def _if_le(a, b):
+    left, right = _compare(a, b)
+    return left <= right
+
+
+def _if_ge(a, b):
+    left, right = _compare(a, b)
+    return left >= right
+
+
 _IF_OPS = {
-    "eq": lambda a, b: str(a) == str(b),
-    "ne": lambda a, b: float(a) != float(b),
-    "lt": lambda a, b: float(a) < float(b),
-    "gt": lambda a, b: float(a) > float(b),
-    "le": lambda a, b: float(a) <= float(b),
-    "ge": lambda a, b: float(a) >= float(b),
+    "eq": _if_eq,
+    "ne": _if_ne,
+    "lt": _if_lt,
+    "gt": _if_gt,
+    "le": _if_le,
+    "ge": _if_ge,
 }
 
 # Default cap on instructions executed by one script run (config override:
@@ -481,8 +523,8 @@ class ScriptRunner:
         try:
             if _IF_OPS[op](left, right):
                 self._jump(target)
-        except ValueError:
-            self.area.broadcast_ooc("[Demo] [ERROR] Comparison type mismatch (can't compare a number and a string); stopping playback.")
+        except (TypeError, ValueError):
+            self.area.broadcast_ooc("[Demo] [ERROR] Cannot compare a number and a string; stopping playback.")
             self.finish()
             return
 
