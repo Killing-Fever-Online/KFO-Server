@@ -5,6 +5,7 @@ Registered once at import; aolib derives both wire forms from each schema.
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List
 
 import aolib
@@ -108,3 +109,228 @@ def extend_fanta(wire: str, *extra: Any) -> str:
     if not extra or wire.startswith("{"):
         return wire
     return wire[:-1] + "".join(f"{aolib.escape_fanta(str(value))}#" for value in extra) + "%"
+
+
+DESK_MODIFIERS = (
+    "hidden", "shown", "hide_during_preanim", "show_during_preanim",
+    "hide_and_center_during_preanim", "show_during_preanim_then_center",
+)
+EMOTE_MODIFIERS = ("no_preanim", "preanim", "preanim_and_objection", "unused_3", "unused_4", "zoom", "objection_zoom")
+SHOUT_MODIFIERS = ("none", "hold_it", "objection", "take_that", "custom")
+FLIPS = ("none", "horizontal", "vertical", "horizontal_and_vertical")
+TEXT_COLORS = ("white", "green", "red", "orange", "blue", "yellow", "pink", "cyan", "grey", "rainbow")
+
+MS_EXTRAS = {
+    "third_charid": -1,
+    "third_folder": "",
+    "third_emote": "",
+    "third_offset": "",
+    "third_flip": 0,
+    "video": "",
+}
+
+
+def enum_name(names: tuple, value: Any, default: str) -> str:
+    """Map a legacy wire int (or enum name) onto the aolib enum value."""
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, int):
+        return names[value] if 0 <= value < len(names) else default
+    text = str(value).strip()
+    return text if text in names else default
+
+
+def desk_modifier(value: Any) -> str:
+    return enum_name(DESK_MODIFIERS, value, "shown")
+
+
+def emote_modifier(value: Any) -> str:
+    return enum_name(EMOTE_MODIFIERS, value, "no_preanim")
+
+
+def shout_modifier(value: Any) -> str:
+    text = str(value).split("<and>")[0]
+    if text.isdigit():
+        return SHOUT_MODIFIERS[min(int(text), len(SHOUT_MODIFIERS) - 1)]
+    return text if text in SHOUT_MODIFIERS else "none"
+
+
+def flip(value: Any) -> str:
+    return enum_name(FLIPS, value, "none")
+
+
+def text_color(value: Any) -> str:
+    return enum_name(TEXT_COLORS, value, "white")
+
+
+def offset(value: Any) -> Dict[str, Any]:
+    """Parse a legacy ``x&y`` offset slot (percent) into an Offset object."""
+    if isinstance(value, dict):
+        return value
+    parts = str(value).split("&") if value not in (None, "") else ["0", "0"]
+    x = parts[0] or 0
+    y = parts[1] if len(parts) > 1 and parts[1] else 0
+    return {"x": float(x) if "." in str(x) else int(x), "y": float(y) if "." in str(y) else int(y)}
+
+
+def paired(value: Any) -> tuple:
+    """Split a legacy ``<charid>^<order>`` pair slot."""
+    text = str(value)
+    if "^" in text:
+        charid, order = text.split("^", 1)
+        try:
+            return int(charid), int(order)
+        except ValueError:
+            return -1, 0
+    try:
+        return int(value), 0
+    except (TypeError, ValueError):
+        return -1, 0
+
+
+def effect(value: Any) -> Dict[str, str]:
+    """Parse a legacy ``name|folder|sound`` effect slot."""
+    if isinstance(value, dict):
+        return value
+    parts = str(value or "").split("|")
+    parts += [""] * (3 - len(parts))
+    return {"name": parts[0], "folder": parts[1], "sound": parts[2]}
+
+
+def _widen_ms(schema: Dict[str, Any]) -> Dict[str, Any]:
+    schema = copy.deepcopy(schema)
+    props = schema["properties"]
+    props["side"] = {"type": "string", "description": "Position name; KFO allows custom positions."}
+    props["shout_modifier"] = {"type": "string", "description": "Shout selector; KFO allows custom objections."}
+    return schema
+
+
+MS_TO_CLIENT = _widen_ms(aolib.wire.s2c_schemas["MS"])
+MS_TO_SERVER = _widen_ms(aolib.wire.c2s_schemas["MS"])
+
+
+def _dro_ms(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """DRO reads legacy slots 16-21 as single tokens, not AO2 objects."""
+    schema = copy.deepcopy(schema)
+    props = schema["properties"]
+    for key in ("paired_charid", "paired_name", "paired_emote", "offset", "paired_offset", "paired_flip"):
+        props[key] = {"type": "string"}
+    return schema
+
+
+MS_TO_DRO = _dro_ms(MS_TO_CLIENT)
+
+
+def ms_split(stored: Dict[str, Any]) -> tuple:
+    """Split a stored MS dict into (packet, extension extras)."""
+    extras = {key: stored[key] for key in MS_EXTRAS if key in stored}
+    packet = {key: value for key, value in stored.items() if key not in MS_EXTRAS}
+    return packet, extras
+
+
+RT_NAMES = {"testimony1": "witness_testimony", "testimony2": "cross_examination", "judgeruling": "not_guilty"}
+
+
+def rt_args(name: Any, variant: Any = None) -> tuple:
+    """Map a legacy RT wire pair onto (animation, custom name)."""
+    text = str(name)
+    variant = str(variant)
+    if text == "testimony1" and variant == "1":
+        return "end_animation", ""
+    if text == "judgeruling" and variant == "1":
+        return "guilty", ""
+    if text in RT_NAMES and variant in ("None", "0"):
+        return RT_NAMES[text], ""
+    return "custom", text
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _music_effects(value: Any) -> Dict[str, bool]:
+    bits = _int(value, 0)
+    return {"fade_in": bool(bits & 1), "fade_out": bool(bits & 2), "sync_position": bool(bits & 4)}
+
+
+def from_positional(header: str, args: list) -> tuple:
+    """Convert a demo script's positional packet line into (packet, extras)."""
+    def arg(index, default=""):
+        return args[index] if index < len(args) else default
+
+    if header == "MS":
+        padded = [*args, *([""] * 36)][:36]
+        packet = ms_packet(*padded[:30])
+        extras = dict(zip(MS_EXTRAS, padded[30:36]))
+        return packet, extras
+    if header == "CT":
+        return {"name": str(arg(0)), "message": str(arg(1)), "is_from_server": str(arg(2, "0")) == "1"}, {}
+    if header == "MC":
+        return {
+            "name": str(arg(0)),
+            "char_id": _int(arg(1, -1), -1),
+            "showname": str(arg(2)),
+            "looping": str(arg(3, "0")) not in ("0", ""),
+            "channel": "ambience" if str(arg(4, "0")) == "1" else "music",
+            "effects": _music_effects(arg(5, 0)),
+        }, {}
+    if header == "BN":
+        return {"background": str(arg(0)), "position": str(arg(1))}, {"overlay": str(arg(2)), "mode": _int(arg(3, 1), 1)}
+    if header == "HP":
+        return {"bar": "defense" if str(arg(0)) == "1" else "prosecution", "value": _int(arg(1))}, {}
+    if header == "RT":
+        animation, name = rt_args(arg(0), arg(1, None))
+        return {"animation": animation, **({"name": name} if name else {})}, {}
+    if header == "JD":
+        state = {"-1": "by_position", "0": "hidden", "1": "shown"}.get(str(arg(0)), "by_position")
+        return {"state": state}, {}
+    if header == "GM":
+        return {"subtheme": str(arg(0))}, {}
+    if header == "ST":
+        return {"subtheme": str(arg(0)), "reload": str(arg(1, "1")) in ("1", "true")}, {}
+    raise ValueError(f"demo packet header {header!r} is not supported")
+
+
+def ms_packet(msg_type, pre, folder, anim, text, pos, sfx, emote_mod, cid, sfx_delay, button,
+              evidence, flip_value, ding, color, showname, charid_pair, other_folder, other_emote,
+              offset_pair, other_offset, other_flip, nonint_pre, sfx_looping, screenshake,
+              frames_shake, frames_realization, frames_sfx, additive, effect_value) -> Dict[str, Any]:
+    """Build an MS packet dict from the legacy positional slots."""
+    paired_charid, paired_order = paired(charid_pair)
+    return {
+        "desk_modifier": desk_modifier(msg_type),
+        "preanim": str(pre),
+        "character": str(folder),
+        "emote": str(anim),
+        "message": str(text),
+        "side": str(pos),
+        "sfx_name": str(sfx),
+        "emote_modifier": emote_modifier(emote_mod),
+        "char_id": int(cid),
+        "sfx_delay": int(sfx_delay or 0),
+        "shout_modifier": "0" if button is None else str(button),
+        "evidence_id": int(evidence or 0),
+        "flip": flip(flip_value),
+        "realization": bool(int(ding or 0)),
+        "text_color": text_color(color),
+        "showname": str(showname),
+        "paired_charid": paired_charid,
+        "paired_order": paired_order,
+        "paired_name": str(other_folder),
+        "paired_emote": str(other_emote),
+        "offset": offset(offset_pair),
+        "paired_offset": offset(other_offset),
+        "paired_flip": flip(other_flip),
+        "noninterrupting_preanim": bool(int(nonint_pre or 0)),
+        "sfx_looping": bool(int(sfx_looping or 0)),
+        "screenshake": bool(int(screenshake or 0)),
+        "frames_shake": str(frames_shake or ""),
+        "frames_realization": str(frames_realization or ""),
+        "frames_sfx": str(frames_sfx or ""),
+        "additive": bool(int(additive or 0)),
+        "effect": effect(effect_value),
+    }
+
