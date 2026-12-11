@@ -309,6 +309,7 @@ class ClientManager:
             if self.ao.json_mode:
                 # The stock MS schema rejects KFO's "0" shout, unbound colours
                 # and custom positions, so encode against the widened schema.
+                packet["shout_modifier"] = packets.json_text(packet.get("shout_modifier", ""))
                 self._write_wire(
                     aolib.wire.encode(packets.MS_TO_CLIENT, {**packet, "$extras": merged}, "json")
                 )
@@ -438,6 +439,7 @@ class ClientManager:
                 self.ao.send_custom(header, packet)
                 return
             mode = "json" if self.ao.json_mode else "fanta"
+            channel_raw = packet.pop("channel_raw", None)
             if header == "PU":
                 if mode == "json":
                     self._write_wire(aolib.wire.encode(packets.PU_TO_CLIENT, packet, "json"))
@@ -455,6 +457,9 @@ class ClientManager:
                 schema = packets.SC_TO_CLIENT if mode == "json" else aolib.wire.s2c_schemas["SC"]
                 self._write_wire(aolib.wire.encode(schema, packet, mode))
                 return
+            if header == "MC" and mode == "json" and channel_raw is not None:
+                # KFO plays /sfx on channel 3; JSON keeps the raw channel.
+                packet = {**packet, "$extras": {"channel_raw": channel_raw}}
             self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode))
 
         def send_ooc(self, msg):

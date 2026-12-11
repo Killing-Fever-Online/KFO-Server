@@ -221,16 +221,75 @@ def test_fanta_rt_is_spec_canonical():
     assert knock == "RT#knock#%"
 
 
-def test_fanta_mc_channel_is_spec_enum():
-    frame = aolib.wire.encode(
+def test_json_carries_every_kfo_feature():
+    """Every KFO-only feature must survive on the JSON wire."""
+    vector = next(v for v in VECTORS if v["header"] == "MS" and v["direction"] != "c2s")
+
+    # MS triplex + video extras.
+    extras = {
+        "third_charid": 2, "third_folder": "Edgeworth", "third_emote": "point",
+        "third_offset": "10&-10", "third_flip": "1", "video": "vid.mp4",
+    }
+    ms = aolib.wire.encode(packets.MS_TO_CLIENT, {**vector["packet"], "$extras": extras}, "json")
+    decoded = json.loads(ms)
+    for key, value in extras.items():
+        assert decoded[key] == value
+
+    # BN overlay + mode.
+    bn = aolib.wire.encode(
+        s2c_schemas["BN"],
+        {"background": "bg", "position": "wit", "$extras": {"overlay": "dark", "mode": 0}},
+        "json",
+    )
+    assert json.loads(bn)["overlay"] == "dark"
+    assert json.loads(bn)["mode"] == 0
+
+    # PU update types 4 to 7.
+    pu = aolib.wire.encode(packets.PU_TO_CLIENT, {"id": 3, "type": "4", "data": "desc"}, "json")
+    assert json.loads(pu)["type"] == "4"
+
+    # Names-only SC.
+    sc = aolib.wire.encode(packets.SC_TO_CLIENT, {"char_data": [{"name": "Phoenix"}]}, "json")
+    assert json.loads(sc)["char_data"] == [{"name": "Phoenix"}]
+
+    # Unbound colour, custom position, inline objection text.
+    kfo_ms = aolib.wire.encode(
+        packets.MS_TO_CLIENT,
+        {
+            **vector["packet"], "text_color": "12", "side": "custom_pos",
+            "shout_modifier": "4&TAKE THAT",
+        },
+        "json",
+    )
+    decoded = json.loads(kfo_ms)
+    assert decoded["text_color"] == "12"
+    assert decoded["side"] == "custom_pos"
+    assert decoded["shout_modifier"] == "4&TAKE THAT"
+
+    # KFO sfx layer channel.
+    mc = aolib.wire.encode(
         s2c_schemas["MC"],
         {
             "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
-            "channel": "ambience", "effects": {},
+            "channel": "ambience", "$extras": {"channel_raw": 3},
         },
-        "fanta",
+        "json",
     )
-    assert frame == "MC#s.mp3#-1##1#1#0#%"
+    assert json.loads(mc)["channel_raw"] == 3
+
+    # KFO custom headers.
+    frames = []
+    session = aolib.client(aolib.SessionConfig(send=frames.append))
+    session.set_json_mode(True)
+    session.send_custom("TT", {"state": 1, "char_name": "Phoenix", "emote": "normal"})
+    assert json.loads(frames[-1]) == {
+        "$header": "TT", "state": 1, "char_name": "Phoenix", "emote": "normal",
+    }
+
+
+def test_json_text_unescapes_legacy_slots():
+    assert packets.json_text("4<and>TAKE THAT") == "4&TAKE THAT"
+    assert packets.json_text("plain") == "plain"
 
 
 def test_client_writes_spec_fanta_end_to_end():

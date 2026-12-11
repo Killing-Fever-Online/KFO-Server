@@ -185,6 +185,11 @@ def text_color(value: Any) -> str:
     return "0"
 
 
+def json_text(value: Any) -> str:
+    """JSON carries plain text; KFO's legacy slots keep Fanta escapes."""
+    return aolib.unescape_fanta(str(value))
+
+
 def offset(value: Any) -> Dict[str, Any]:
     """Parse a legacy ``x&y`` offset slot (percent) into an Offset object."""
     if isinstance(value, dict):
