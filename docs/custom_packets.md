@@ -154,24 +154,92 @@ exception, not the rule: positional wire is the part that is easy to break.
 
 ---
 
-## 3. JSON-only packets (FantaCode peers never see them)
+## 3. From scratch: build a brand-new packet in five minutes
 
-Register a header with **no schema** and it exists only on the JSON wire.
-`ackMS` is a real example — its whole registration is:
+The TT example above is real; here is the same recipe applied to a packet
+that does not exist yet, so you can watch every step. The goal: a **MOOD**
+packet that tells the other players in the area what mood you are in.
+
+**Step 1 — the schema.** Add the header to `CUSTOM_HEADERS` in
+`server/network/packets.py` and register it:
 
 ```python
-_register("ackMS", {})
+_register("MOOD",
+    {"mood":  {"type": "string"},
+     "until": {"type": "integer", "default": 0}},
+    ("mood",))
 ```
 
-It is sent from `aoprotocol.py` exactly like any other custom packet
-(`self.client.ao.send_custom("ackMS", {})`) and appears on the JSON wire as
-`{"$header":"ackMS"}`. A FantaCode session never receives it, so there is
-zero chance of corrupting a positional frame. Use this form unless the
-packet must also reach clients that only speak FantaCode.
+That is the entire wire definition: JSON fields `mood` (required) and
+`until` (defaults to `0` when omitted), plus the FantaCode form
+`MOOD#<mood>#<until>#%` derived by the walker.
+
+**Step 2 — receive it.** Add a handler next to `net_cmd_tt` in
+`server/network/aoprotocol.py` and one line in the dispatcher dict:
+
+```python
+def net_cmd_mood(self, packet):
+    mood = str(packet.get("mood") or "")
+    until = int(packet.get("until") or 0)
+    for c in self.client.area.clients:
+        c.send_packet("MOOD", {"mood": mood, "until": until})
+
+# in the dispatcher dict:
+    "MOOD": net_cmd_mood,
+```
+
+**Step 3 — send it.** From a command, one call:
+
+```python
+client.send_packet("MOOD", {"mood": "happy", "until": 60})
+```
+
+**Step 4 — what goes on the wire.** Both forms, from the same call:
+
+```
+MOOD#happy#60#%
+```
+
+```json
+{"$header":"MOOD","mood":"happy","until":60}
+```
+
+**Step 5 — done.** No changes to aolib, no changes to the spec, and
+standard FantaCode clients receive `MOOD#happy#60#%` exactly like KFO
+clients receive the JSON. Add a test and you are finished.
 
 ---
 
-## 4. Widen a spec packet's JSON form for KFO-only fields
+## 4. JSON-only packets (FantaCode peers never see them)
+
+When the packet should only ever exist on the JSON wire, register it with
+**no schema at all** — fields are still allowed, they just have no
+FantaCode form. A **CHEER** packet with a count:
+
+```python
+aolib.register_packet("CHEER", PacketOptions())   # no schema: JSON-only
+```
+
+Sending it is the same call as always, but a FantaCode session cannot
+carry it — aolib raises, so gate it on the peer's wire mode:
+
+```python
+if client.ao.json_mode:
+    client.send_packet("CHEER", {"count": 3})
+```
+
+On the wire that is `{"$header":"CHEER","count":3}` — and nothing at all
+for a FantaCode peer, so there is zero chance of corrupting a positional
+frame. Use this form for data that only makes sense between KFO peers.
+
+> Note: `_register("ackMS", {})` passes an *empty schema*, which is
+> different: an empty schema still derives a FantaCode form (`ackMS#%`).
+> That is what you want when a packet may also appear on the Fanta wire,
+> even with no fields.
+
+---
+
+## 5. Widen a spec packet's JSON form for KFO-only fields
 
 Some KFO features extend a spec packet itself (not a new header). In those
 cases the JSON form is widened while **FantaCode stays stock**, so standard
