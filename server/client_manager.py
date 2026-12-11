@@ -268,6 +268,8 @@ class ClientManager:
 
         def _write_wire(self, wire):
             """Ship one aolib-encoded frame to the transport."""
+            if self.ao.json_mode and not wire.endswith("\n"):
+                wire += "\n"
             self.send_raw_message(wire)
 
         def _ao_malformed_frame(self, error, wire):
@@ -305,7 +307,9 @@ class ClientManager:
             self._notify_ic(packet)
             merged = {**packets.MS_EXTRAS, **extras}
             if self.ao.json_mode:
-                self.ao.send.MS({**packet, "$extras": merged})
+                # The stock MS schema rejects KFO's "0" shout, unbound colours
+                # and custom positions, so encode against the widened schema.
+                self._write_wire(aolib.wire.encode(packets.MS_TO_CLIENT, packet, "json"))
                 return
             wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
             self._write_wire(packets.extend_fanta(wire, *merged.values()))

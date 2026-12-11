@@ -147,6 +147,22 @@ def test_ms_unbound_colour_indexes_survive():
     assert decoded["text_color"] == "12"
 
 
+def test_ms_json_kfo_fields_encode():
+    """KFO's widened MS JSON form carries raw colours and custom positions."""
+    vector = next(vector for vector in VECTORS if vector["header"] == "MS" and vector["direction"] != "c2s")
+    packet = {
+        **vector["packet"],
+        "text_color": "12",
+        "shout_modifier": "0",
+        "side": "custom_pos",
+    }
+    wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "json")
+    decoded = json.loads(wire)
+    assert decoded["text_color"] == "12"
+    assert decoded["shout_modifier"] == "0"
+    assert decoded["side"] == "custom_pos"
+
+
 def test_ms_frame_extras_capture_triplex_and_video():
     from server.network.aoprotocol import AOProtocol
 
