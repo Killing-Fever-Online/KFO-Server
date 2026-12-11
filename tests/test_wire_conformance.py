@@ -163,7 +163,84 @@ def test_ms_json_kfo_fields_encode():
     assert decoded["side"] == "custom_pos"
 
 
-def test_ms_frame_extras_capture_triplex_and_video():
+def _fanta_args(frame):
+    """Split a FantaCode frame the way an AO2 client does."""
+    return frame[:-2].split("#")[1:]
+
+
+def _legacy_ms_frame(packet):
+    wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
+    wire = packets.legacy_fanta("MS", {}, wire)
+    return packets.extend_fanta(wire, *packets.MS_EXTRAS.values())
+
+
+def test_legacy_fanta_pn_has_no_description_slot():
+    wire = aolib.wire.encode(s2c_schemas["PN"], {"player_count": 3, "max_players": 64}, "fanta")
+    frame = packets.legacy_fanta("PN", {}, wire)
+    assert frame == "PN#3#64#%"
+    assert len(_fanta_args(frame)) == 2
+
+
+def test_legacy_fanta_ct_omits_client_server_flag():
+    client = aolib.wire.encode(s2c_schemas["CT"], {"name": "Bob", "message": "hi"}, "fanta")
+    server = aolib.wire.encode(
+        s2c_schemas["CT"], {"name": "S", "message": "hi", "is_from_server": True}, "fanta"
+    )
+    assert packets.legacy_fanta("CT", {"is_from_server": False}, client) == "CT#Bob#hi#%"
+    assert packets.legacy_fanta("CT", {"is_from_server": True}, server) == "CT#S#hi#1#%"
+
+
+def test_legacy_ms_frame_matches_master_slot_layout():
+    """Old KFO clients index these slots directly: 36 args, effect at 29, extras 30-35."""
+    vector = next(v for v in VECTORS if v["header"] == "MS" and v["direction"] != "c2s")
+    args = _fanta_args(_legacy_ms_frame(vector["packet"]))
+    assert len(args) == 36
+    assert args[29] == ""  # empty effect slot, not "||"
+    assert args[30:36] == ["-1", "", "", "", "0", ""]  # third_charid..video
+
+
+def test_legacy_rt_frames_keep_legacy_arity():
+    assert packets.rt_fanta({"legacy_args": ("testimony1",)}) == "RT#testimony1#%"
+    assert packets.rt_fanta({"legacy_args": ("testimony1", "1")}) == "RT#testimony1#1#%"
+    assert packets.rt_fanta({"animation": "not_guilty"}) == "RT#judgeruling#%"
+    assert packets.rt_fanta({"animation": "guilty"}) == "RT#judgeruling#1#%"
+    assert packets.rt_fanta({"animation": "custom", "name": "knock"}) == "RT#knock#%"
+
+
+def test_legacy_mc_preserves_raw_channel():
+    wire = aolib.wire.encode(
+        s2c_schemas["MC"],
+        {
+            "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
+            "channel": "ambience", "effects": {},
+        },
+        "fanta",
+    )
+    frame = packets.legacy_fanta("MC", {"channel_raw": 3}, wire)
+    assert frame == "MC#s.mp3#-1##1#3#0#%"
+
+
+def test_old_client_parser_accepts_every_legacy_frame():
+    """Every reshaped frame stays parseable by a slot-counting AO2 client."""
+    frames = [
+        ("PN", packets.legacy_fanta("PN", {}, aolib.wire.encode(
+            s2c_schemas["PN"], {"player_count": 1, "max_players": 64}, "fanta")), 2),
+        ("CT", packets.legacy_fanta("CT", {"is_from_server": False}, aolib.wire.encode(
+            s2c_schemas["CT"], {"name": "Bob", "message": "hi"}, "fanta")), 2),
+        ("CT", packets.legacy_fanta("CT", {"is_from_server": True}, aolib.wire.encode(
+            s2c_schemas["CT"], {"name": "S", "message": "hi", "is_from_server": True}, "fanta")), 3),
+        ("MC", packets.legacy_fanta("MC", {"channel_raw": 3}, aolib.wire.encode(
+            s2c_schemas["MC"], {
+                "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
+                "channel": "ambience", "effects": {},
+            }, "fanta")), 6),
+        ("RT", packets.rt_fanta({"legacy_args": ("testimony1",)}), 1),
+        ("RT", packets.rt_fanta({"legacy_args": ("testimony1", "1")}), 2),
+    ]
+    for header, frame, expected in frames:
+        args = _fanta_args(frame)
+        assert frame.startswith(header + "#") and frame.endswith("#%")
+        assert len(args) == expected, (header, frame)
     from server.network.aoprotocol import AOProtocol
 
     vector = next(vector for vector in VECTORS if vector["id"] == "MS-to-server")

@@ -111,6 +111,55 @@ def extend_fanta(wire: str, *extra: Any) -> str:
     return wire[:-1] + "".join(f"{aolib.escape_fanta(str(value))}#" for value in extra) + "%"
 
 
+LEGACY_RT_ARGS = {
+    "witness_testimony": ("testimony1",),
+    "cross_examination": ("testimony2",),
+    "not_guilty": ("judgeruling",),
+    "guilty": ("judgeruling", "1"),
+    "end_animation": ("testimony1", "1"),
+}
+
+
+def rt_fanta(packet: Dict[str, Any]) -> str:
+    """Build KFO's legacy RT frame: relayed args keep their original arity."""
+    args = packet.get("legacy_args")
+    if not args:
+        animation = str(packet.get("animation", ""))
+        args = LEGACY_RT_ARGS.get(animation, (str(packet.get("name", "")),))
+    return "RT#" + "#".join(aolib.escape_fanta(str(arg)) for arg in args) + "#%"
+
+
+def legacy_fanta(header: str, meta: Dict[str, Any], wire: str) -> str:
+    """Reshape aolib's canonical Fanta frame into KFO's legacy slot layout.
+
+    Only trailing/default slots differ; payload bytes stay aolib-encoded, so
+    old clients receive exactly the frames master emitted.
+    """
+    if wire.startswith("{"):
+        return wire
+    if header == "RT":
+        return rt_fanta(meta)
+    args = wire[:-2].split("#")[1:]
+    if header == "PN":
+        # Legacy PN had no server-description slot.
+        if len(args) == 3 and args[2] == "":
+            args = args[:2]
+    elif header == "CT":
+        # Legacy client CT had no is-from-server slot.
+        if not meta.get("is_from_server") and len(args) == 3 and args[2] in ("0", ""):
+            args = args[:2]
+    elif header == "MS":
+        # Legacy KFO sent an empty effect slot, not the canonical "||".
+        if len(args) > 29 and args[29] == "||":
+            args[29] = ""
+    elif header == "MC":
+        # Legacy MC preserved the raw channel (0 music, 1 ambience, 3 sfx).
+        raw = meta.get("channel_raw")
+        if raw is not None and len(args) > 4:
+            args[4] = str(raw)
+    return header + "#" + "#".join(args) + "#%"
+
+
 DESK_MODIFIERS = (
     "hidden", "shown", "hide_during_preanim", "show_during_preanim",
     "hide_and_center_during_preanim", "show_during_preanim_then_center",

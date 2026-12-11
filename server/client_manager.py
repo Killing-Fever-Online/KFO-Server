@@ -309,9 +309,12 @@ class ClientManager:
             if self.ao.json_mode:
                 # The stock MS schema rejects KFO's "0" shout, unbound colours
                 # and custom positions, so encode against the widened schema.
-                self._write_wire(aolib.wire.encode(packets.MS_TO_CLIENT, packet, "json"))
+                self._write_wire(
+                    aolib.wire.encode(packets.MS_TO_CLIENT, {**packet, "$extras": merged}, "json")
+                )
                 return
             wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
+            wire = packets.legacy_fanta("MS", {}, wire)
             self._write_wire(packets.extend_fanta(wire, *merged.values()))
 
         def _notify_ic(self, packet):
@@ -420,6 +423,12 @@ class ClientManager:
         def _send_packet(self, header, packet, extras=None):
             """Emit one packet through aolib, applying KFO packet variants."""
             extras = extras or {}
+            packet = dict(packet)
+            meta = {}
+            for key in ("channel_raw", "legacy_args"):
+                if key in packet:
+                    meta[key] = packet.pop(key)
+            meta["is_from_server"] = packet.get("is_from_server", False)
             if header == "MS":
                 self.send_ms(packet, **extras)
             elif header == "BN":
@@ -432,9 +441,12 @@ class ClientManager:
             elif header in ("PU", "SC"):
                 schema = packets.PU_TO_CLIENT if header == "PU" else packets.SC_TO_CLIENT
                 mode = "json" if self.ao.json_mode else "fanta"
-                self._write_wire(aolib.wire.encode(schema, packet, mode))
+                wire = aolib.wire.encode(schema, packet, mode)
+                self._write_wire(packets.legacy_fanta(header, meta, wire))
             else:
-                getattr(self.ao.send, header)(packet)
+                mode = "json" if self.ao.json_mode else "fanta"
+                wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode)
+                self._write_wire(packets.legacy_fanta(header, meta, wire))
 
         def send_ooc(self, msg):
             """

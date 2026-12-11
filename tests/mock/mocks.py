@@ -32,13 +32,19 @@ class MockClient:
         self.transport.write(wire.encode("utf-8"))
 
     def send_packet(self, header: str, packet: dict, extras=None) -> None:
-        """Encode one typed packet through the mock's aolib session."""
+        """Encode one typed packet the way the real Client does (legacy Fanta shape)."""
         from server.network import packets
 
+        packet = dict(packet)
+        meta = {"is_from_server": packet.get("is_from_server", False)}
+        for key in ("channel_raw", "legacy_args"):
+            if key in packet:
+                meta[key] = packet.pop(key)
         if header in packets.CUSTOM_HEADERS:
             self.ao.send_custom(header, packet)
-        else:
-            getattr(self.ao.send, header)(packet)
+            return
+        wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, "fanta")
+        self._write_wire(packets.legacy_fanta(header, meta, wire))
 
     # AOProtocol may call disconnect when timeouts happen
     def disconnect(self) -> None:
