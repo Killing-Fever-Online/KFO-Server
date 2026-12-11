@@ -37,6 +37,7 @@ import re
 
 from server import commands
 from server.constants import BroadcastType
+from server.network import packets
 from server.scripting import (
     _LIVE_PATH,
     _QUOTED,
@@ -586,22 +587,23 @@ class ScriptRunner:
             packet_args = [
                 substitute_placeholders(str(arg), variables, live_sources(self.area), self.area) for arg in args
             ]
-        except ScriptingError as ex:
+            packet, extras = packets.from_positional(header, packet_args)
+        except (ScriptingError, ValueError) as ex:
             self.area.broadcast_ooc(f"[Demo] [ERROR] {ex}")
             self.finish()
             return
         if player_list is not None:
             for client in player_list:
-                client_args = list(packet_args)
                 target_area = client.area
-                if header == "MS" and len(client_args) > 5 and client_args[5] == "":
+                client_packet = dict(packet)
+                if header == "MS" and client_packet.get("side", "") == "":
                     # If we're on narration pos, keep the same position as the
                     # target area's last IC message, falling back to its first pos-lock.
                     if target_area is not None and target_area.last_ic_message is not None:
-                        client_args[5] = target_area.last_ic_message[5]
+                        client_packet["side"] = target_area.last_ic_message["side"]
                     elif target_area is not None and len(target_area.pos_lock) > 0:
-                        client_args[5] = target_area.pos_lock[0]
-                client.send_command(header, *client_args)
+                        client_packet["side"] = target_area.pos_lock[0]
+                self.area.send_packet(header, client_packet, extras, targets=[client])
                 logger.info(
                     "Demo broadcast %s to player %s in area %s",
                     header,
@@ -610,15 +612,15 @@ class ScriptRunner:
                 )
         else:
             for area in area_list:
-                if header == "MS":
+                area_packet = dict(packet)
+                if header == "MS" and area_packet.get("side", "") == "":
                     # If we're on narration pos, keep the same position as the
                     # last IC message, falling back to the area's first pos-lock.
-                    if len(packet_args) > 5 and packet_args[5] == "":
-                        if area.last_ic_message is not None:
-                            packet_args[5] = area.last_ic_message[5]
-                        elif len(self.area.pos_lock) > 0:
-                            packet_args[5] = self.area.pos_lock[0]
-                area.send_command(header, *packet_args)
+                    if area.last_ic_message is not None:
+                        area_packet["side"] = area.last_ic_message["side"]
+                    elif len(self.area.pos_lock) > 0:
+                        area_packet["side"] = self.area.pos_lock[0]
+                area.send_packet(header, area_packet, extras)
                 logger.info(
                     "Demo broadcast %s to area %s (%d clients)",
                     header,

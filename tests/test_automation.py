@@ -163,6 +163,17 @@ class FakeBroadcastArea:
     def send_command(self, cmd, *args):
         self.sent.append((cmd,) + tuple(args))
 
+    def send_packet(self, header, packet, extras=None, targets=None):
+        if header == "CT":
+            self.sent.append(("CT", packet["name"], packet["message"]))
+        elif header == "HP":
+            bar = 1 if packet["bar"] == "defense" else 2
+            self.sent.append(("HP", bar, packet["value"]))
+        elif header == "BN":
+            self.sent.append(("BN", packet["background"]))
+        else:
+            self.sent.append((header, packet, extras or {}))
+
     def broadcast_ooc(self, msg, exclude_list=None):
         self.ooc.append(msg)
 
