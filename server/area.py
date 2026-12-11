@@ -1005,13 +1005,11 @@ class Area:
         for c in self.clients:
             c.send_timer_set_time(timer_id, new_time, start)
 
-    def send_rt(self, animation, name="", legacy_args=None):
-        """Broadcast an RT judge-control animation in KFO's legacy slot layout."""
+    def send_rt(self, animation, name=""):
+        """Broadcast an RT judge-control animation (spec form on both wires)."""
         packet = {"animation": animation}
         if name:
             packet["name"] = name
-        if legacy_args:
-            packet["legacy_args"] = tuple(legacy_args)
         for c in self.clients:
             c.send_packet("RT", packet)
 

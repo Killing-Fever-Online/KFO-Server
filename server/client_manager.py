@@ -290,7 +290,7 @@ class ClientManager:
             self.disconnect()
 
         def send_ms(self, packet, **extras):
-            """Send MS through aolib; KFO's triplex/video slots extend the frame."""
+            """Send MS; KFO's triplex/video slots travel as JSON extras only."""
             packet = dict(packet)
             if packet.get("side", "") == "":
                 last = self.area.last_ic_message if self.area else None
@@ -313,9 +313,7 @@ class ClientManager:
                     aolib.wire.encode(packets.MS_TO_CLIENT, {**packet, "$extras": merged}, "json")
                 )
                 return
-            wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
-            wire = packets.legacy_fanta("MS", {}, wire)
-            self._write_wire(packets.extend_fanta(wire, *merged.values()))
+            self._write_wire(aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta"))
 
         def _notify_ic(self, packet):
             """Forward an outgoing IC message to monitor listeners (GM panel)."""
@@ -356,13 +354,16 @@ class ClientManager:
                     pass
 
         def send_bn(self, background, position="", overlay="", mode=1):
-            """Send BN; KFO's overlay/mode slots extend the Fanta frame."""
+            """Send BN; KFO's overlay/mode travel as JSON extras only."""
             packet = {"background": background, "position": position}
             if self.ao.json_mode:
-                self.ao.send.BN({**packet, "$extras": {"overlay": overlay, "mode": mode}})
+                self._write_wire(aolib.wire.encode(
+                    aolib.wire.s2c_schemas["BN"],
+                    {**packet, "$extras": {"overlay": overlay, "mode": mode}},
+                    "json",
+                ))
                 return
-            wire = aolib.wire.encode(aolib.wire.s2c_schemas["BN"], packet, "fanta")
-            self._write_wire(packets.extend_fanta(wire, overlay, mode))
+            self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["BN"], packet, "fanta"))
 
         def send_raw_message(self, msg):
             """
@@ -421,41 +422,40 @@ class ClientManager:
             self._send_packet(header, packet, extras or {})
 
         def _send_packet(self, header, packet, extras=None):
-            """Emit one packet through aolib, applying KFO packet variants."""
+            """Emit one typed packet through aolib. KFO-only fields are JSON-only."""
             extras = extras or {}
             packet = dict(packet)
-            if header == "RT":
-                # RT is relayed in the client's own arg shape, so skip schema
-                # encoding on Fanta and keep JSON canonical.
-                if self.ao.json_mode:
-                    packet.pop("legacy_args", None)
-                    self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["RT"], packet, "json"))
-                else:
-                    self._write_wire(packets.rt_fanta(packet))
-                return
-            meta = {}
-            for key in ("channel_raw", "legacy_args"):
-                if key in packet:
-                    meta[key] = packet.pop(key)
-            meta["is_from_server"] = packet.get("is_from_server", False)
             if header == "MS":
                 self.send_ms(packet, **extras)
-            elif header == "BN":
+                return
+            if header == "BN":
                 self.send_bn(
                     packet.get("background", ""), packet.get("position", ""),
                     extras.get("overlay", ""), extras.get("mode", 1),
                 )
-            elif header in packets.CUSTOM_HEADERS:
+                return
+            if header in packets.CUSTOM_HEADERS:
                 self.ao.send_custom(header, packet)
-            elif header in ("PU", "SC"):
-                schema = packets.PU_TO_CLIENT if header == "PU" else packets.SC_TO_CLIENT
-                mode = "json" if self.ao.json_mode else "fanta"
-                wire = aolib.wire.encode(schema, packet, mode)
-                self._write_wire(packets.legacy_fanta(header, {**packet, **meta}, wire))
-            else:
-                mode = "json" if self.ao.json_mode else "fanta"
-                wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode)
-                self._write_wire(packets.legacy_fanta(header, {**packet, **meta}, wire))
+                return
+            mode = "json" if self.ao.json_mode else "fanta"
+            if header == "PU":
+                if mode == "json":
+                    self._write_wire(aolib.wire.encode(packets.PU_TO_CLIENT, packet, "json"))
+                    return
+                mapped = packets.pu_fanta(packet)
+                if mapped is None:
+                    logger.debug(
+                        "PU type %r is JSON-only; skipped for Fanta client %s",
+                        packet.get("type"), self.ipid,
+                    )
+                    return
+                self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["PU"], mapped, "fanta"))
+                return
+            if header == "SC":
+                schema = packets.SC_TO_CLIENT if mode == "json" else aolib.wire.s2c_schemas["SC"]
+                self._write_wire(aolib.wire.encode(schema, packet, mode))
+                return
+            self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode))
 
         def send_ooc(self, msg):
             """

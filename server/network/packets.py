@@ -6,7 +6,7 @@ Registered once at import; aolib derives both wire forms from each schema.
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import aolib
 from aolib import FantaForm, PacketOptions
@@ -104,60 +104,23 @@ aolib.register_packet(
 )
 
 
-def extend_fanta(wire: str, *extra: Any) -> str:
-    """Append KFO extension slots to an aolib-encoded FantaCode frame."""
-    if not extra or wire.startswith("{"):
-        return wire
-    return wire[:-1] + "".join(f"{aolib.escape_fanta(str(value))}#" for value in extra) + "%"
+PU_FANTA_TYPES = ("ooc_name", "char_name", "showname", "area_id")
 
 
-LEGACY_RT_ARGS = {
-    "witness_testimony": ("testimony1",),
-    "cross_examination": ("testimony2",),
-    "not_guilty": ("judgeruling",),
-    "guilty": ("judgeruling", "1"),
-    "end_animation": ("testimony1", "1"),
-}
+def pu_fanta(packet: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Map a PU packet onto the AO2 spec for Fanta clients.
 
-
-def rt_fanta(packet: Dict[str, Any]) -> str:
-    """Build KFO's legacy RT frame: relayed args keep their original arity."""
-    args = packet.get("legacy_args")
-    if not args:
-        animation = str(packet.get("animation", ""))
-        args = LEGACY_RT_ARGS.get(animation, (str(packet.get("name", "")),))
-    return "RT#" + "#".join(aolib.escape_fanta(str(arg)) for arg in args) + "#%"
-
-
-def legacy_fanta(header: str, meta: Dict[str, Any], wire: str) -> str:
-    """Reshape aolib's canonical Fanta frame into KFO's legacy slot layout.
-
-    Only trailing/default slots differ; payload bytes stay aolib-encoded, so
-    old clients receive exactly the frames master emitted.
+    KFO's update types 4-7 (desc, format, commands, category name) have no
+    spec wire form, so they are JSON-only and return None here.
     """
-    if wire.startswith("{"):
-        return wire
-    if header == "RT":
-        return rt_fanta(meta)
-    args = wire[:-2].split("#")[1:]
-    if header == "PN":
-        # Legacy PN had no server-description slot.
-        if len(args) == 3 and args[2] == "":
-            args = args[:2]
-    elif header == "CT":
-        # Legacy client CT had no is-from-server slot.
-        if not meta.get("is_from_server") and len(args) == 3 and args[2] in ("0", ""):
-            args = args[:2]
-    elif header == "MS":
-        # Legacy KFO sent an empty effect slot, not the canonical "||".
-        if len(args) > 29 and args[29] == "||":
-            args[29] = ""
-    elif header == "MC":
-        # Legacy MC preserved the raw channel (0 music, 1 ambience, 3 sfx).
-        raw = meta.get("channel_raw")
-        if raw is not None and len(args) > 4:
-            args[4] = str(raw)
-    return header + "#" + "#".join(args) + "#%"
+    kind = _int(packet.get("type"), -1)
+    if not 0 <= kind < len(PU_FANTA_TYPES):
+        return None
+    return {
+        "id": _int(packet.get("id"), 0),
+        "type": PU_FANTA_TYPES[kind],
+        "data": str(packet.get("data", "")),
+    }
 
 
 DESK_MODIFIERS = (
@@ -336,18 +299,6 @@ def _sc_names(schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 SC_TO_CLIENT = _sc_names(aolib.wire.s2c_schemas["SC"])
-
-
-def _dro_ms(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """DRO reads legacy slots 16-21 as single tokens, not AO2 objects."""
-    schema = copy.deepcopy(schema)
-    props = schema["properties"]
-    for key in ("paired_charid", "paired_name", "paired_emote", "offset", "paired_offset", "paired_flip"):
-        props[key] = {"type": "string"}
-    return schema
-
-
-MS_TO_DRO = _dro_ms(MS_TO_CLIENT)
 
 
 def ms_split(stored: Dict[str, Any]) -> tuple:

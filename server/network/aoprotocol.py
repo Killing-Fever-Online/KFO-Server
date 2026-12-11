@@ -98,13 +98,12 @@ class AOProtocol(asyncio.Protocol):
             self.net_cmd_ms(packet)
             return
         if frame.startswith("RT#"):
+            # Legacy KFO clients may send the KFO arity, aolib decodes both.
             try:
                 packet = aolib.wire.decode(aolib.wire.c2s_schemas["RT"], frame)
             except Exception as exc:  # noqa: BLE001 - routed to the client hook
                 self.client._ao_decode_error("RT", exc, frame)
                 return
-            # Relayed RT frames must keep the client's original arity.
-            packet["legacy_args"] = tuple(frame[:-2].split("#")[1:])
             self.net_cmd_rt(packet)
             return
         self.client.ao.receive(frame)
@@ -1583,7 +1582,6 @@ class AOProtocol(asyncio.Protocol):
             )
             return
         animation = str(packet.get("animation") or "")
-        legacy_args = packet.get("legacy_args")
         if animation in ("witness_testimony", "end_animation"):
             sign = "WT"
         elif animation == "cross_examination":
@@ -1612,7 +1610,6 @@ class AOProtocol(asyncio.Protocol):
                     {
                         "animation": animation,
                         **({"name": str(packet.get("name") or "")} if packet.get("name") else {}),
-                        **({"legacy_args": tuple(legacy_args)} if legacy_args else {}),
                     },
                 )
             except (AreaError, ValueError):
@@ -1621,7 +1618,7 @@ class AOProtocol(asyncio.Protocol):
                 )
                 return
 
-        self.client.area.send_rt(animation, str(packet.get("name") or ""), legacy_args=legacy_args)
+        self.client.area.send_rt(animation, str(packet.get("name") or ""))
         self.client.area.add_to_judgelog(self.client, f"used {sign}")
         database.log_area("wtce", self.client, self.client.area, message=sign)
 
