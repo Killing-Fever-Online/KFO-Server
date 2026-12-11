@@ -241,6 +241,42 @@ def test_old_client_parser_accepts_every_legacy_frame():
         args = _fanta_args(frame)
         assert frame.startswith(header + "#") and frame.endswith("#%")
         assert len(args) == expected, (header, frame)
+
+
+def test_client_writes_legacy_frames_end_to_end():
+    """The real send path (encode -> shim) writes master-shaped frames."""
+    from tests.mock.mocks import MockClient
+
+    class RecordingTransport:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(data)
+
+    transport = RecordingTransport()
+    client = MockClient(transport)
+    client.send_packet("PN", {"player_count": 3, "max_players": 64})
+    client.send_packet("CT", {"name": "Bob", "message": "hi"})
+    client.send_packet("CT", {"name": "S", "message": "hi", "is_from_server": True})
+    client.send_packet("RT", {"legacy_args": ("testimony1",)})
+    client.send_packet("RT", {"animation": "custom", "name": "knock"})
+    client.send_packet("MC", {
+        "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
+        "channel": "ambience", "channel_raw": 3, "effects": {},
+    })
+
+    assert [w.decode("utf-8") for w in transport.writes] == [
+        "PN#3#64#%",
+        "CT#Bob#hi#%",
+        "CT#S#hi#1#%",
+        "RT#testimony1#%",
+        "RT#knock#%",
+        "MC#s.mp3#-1##1#3#0#%",
+    ]
+
+
+def test_ms_frame_extras_capture_triplex_and_video():
     from server.network.aoprotocol import AOProtocol
 
     vector = next(vector for vector in VECTORS if vector["id"] == "MS-to-server")

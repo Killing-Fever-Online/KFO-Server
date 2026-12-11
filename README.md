@@ -97,6 +97,10 @@ speaks JSON is switched over automatically on its first `{` frame.
   `third_charid`/`video`, BN `overlay`/`mode`, PU update types 4-7, names-only SC) are carried as
   packet extras or widened schemas. MS colours are unbound, as in 2.8+ clients: raw indices pass
   through instead of being clamped to the theme palette.
+* **Legacy Fanta wire.** `packets.legacy_fanta()` reshapes aolib's canonical frames back to the exact
+  slot layout master emitted (PN without a description slot, client CT without the server flag, an
+  empty MS effect slot instead of `||`, relayed RT frames with the client's own arity, raw MC
+  channels), so pre-aolib clients parse KFO frames unchanged. JSON keeps the canonical forms.
 * **Wire conformance.** `tests/conformance/vectors.json` pins the golden FantaCode and JSON bytes of
   every packet the server can emit; `tests/test_wire_conformance.py` decodes them back and fails if a
   newly emitted header has no vector. Regenerate vectors only for an intentional protocol change:

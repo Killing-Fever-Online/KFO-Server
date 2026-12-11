@@ -36,6 +36,9 @@ class MockClient:
         from server.network import packets
 
         packet = dict(packet)
+        if header == "RT":
+            self._write_wire(packets.rt_fanta(packet))
+            return
         meta = {"is_from_server": packet.get("is_from_server", False)}
         for key in ("channel_raw", "legacy_args"):
             if key in packet:
@@ -44,7 +47,7 @@ class MockClient:
             self.ao.send_custom(header, packet)
             return
         wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, "fanta")
-        self._write_wire(packets.legacy_fanta(header, meta, wire))
+        self._write_wire(packets.legacy_fanta(header, {**packet, **meta}, wire))
 
     # AOProtocol may call disconnect when timeouts happen
     def disconnect(self) -> None:

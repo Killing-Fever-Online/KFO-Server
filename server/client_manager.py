@@ -424,6 +424,15 @@ class ClientManager:
             """Emit one packet through aolib, applying KFO packet variants."""
             extras = extras or {}
             packet = dict(packet)
+            if header == "RT":
+                # RT is relayed in the client's own arg shape, so skip schema
+                # encoding on Fanta and keep JSON canonical.
+                if self.ao.json_mode:
+                    packet.pop("legacy_args", None)
+                    self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["RT"], packet, "json"))
+                else:
+                    self._write_wire(packets.rt_fanta(packet))
+                return
             meta = {}
             for key in ("channel_raw", "legacy_args"):
                 if key in packet:
@@ -442,11 +451,11 @@ class ClientManager:
                 schema = packets.PU_TO_CLIENT if header == "PU" else packets.SC_TO_CLIENT
                 mode = "json" if self.ao.json_mode else "fanta"
                 wire = aolib.wire.encode(schema, packet, mode)
-                self._write_wire(packets.legacy_fanta(header, meta, wire))
+                self._write_wire(packets.legacy_fanta(header, {**packet, **meta}, wire))
             else:
                 mode = "json" if self.ao.json_mode else "fanta"
                 wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode)
-                self._write_wire(packets.legacy_fanta(header, meta, wire))
+                self._write_wire(packets.legacy_fanta(header, {**packet, **meta}, wire))
 
         def send_ooc(self, msg):
             """
