@@ -24,6 +24,12 @@ class FakeServer:
     char_list = []
 
 
+class ServerNamespace(SimpleNamespace):
+    """SimpleNamespace carrying the live-server hooks command paths touch."""
+
+    player_state_observer = SimpleNamespace(notify_changed=lambda *args, **kwargs: None)
+
+
 class FakeHubManager:
     def __init__(self):
         self.server = FakeServer()
@@ -148,6 +154,7 @@ class FakeBroadcastArea:
         self.hp_def = 7
         self.hp_pro = 8
         self.background = "test-bg"
+        self.overlay = ""
         self.pos_lock = ["wit"]
         self.last_ic_message = None
         self.sent = []
@@ -743,7 +750,7 @@ def test_demo_broadcasts_to_real_clients(monkeypatch):
         def write(self, data):
             self.writes.append(data)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -908,7 +915,7 @@ def test_executor_permissions_gm_only(monkeypatch):
 
     monkeypatch.setattr(remote_client, "_ensure_system_ipid", lambda db: None)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -971,7 +978,7 @@ def test_executor_invisible_to_gm_lifecycle(monkeypatch):
 
     monkeypatch.setattr(remote_client, "_ensure_system_ipid", lambda db: None)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -1025,7 +1032,7 @@ def test_executor_invisible_to_gm_lifecycle(monkeypatch):
 def _server_with_client_manager():
     from server.client_manager import ClientManager
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
