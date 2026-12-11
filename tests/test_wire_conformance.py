@@ -168,47 +168,61 @@ def _fanta_args(frame):
     return frame[:-2].split("#")[1:]
 
 
-def _legacy_ms_frame(packet):
-    wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
-    wire = packets.legacy_fanta("MS", {}, wire)
-    return packets.extend_fanta(wire, *packets.MS_EXTRAS.values())
+def test_fanta_pn_is_spec_canonical():
+    frame = aolib.wire.encode(s2c_schemas["PN"], {"player_count": 3, "max_players": 64}, "fanta")
+    assert frame == "PN#3#64##%"
 
 
-def test_legacy_fanta_pn_has_no_description_slot():
-    wire = aolib.wire.encode(s2c_schemas["PN"], {"player_count": 3, "max_players": 64}, "fanta")
-    frame = packets.legacy_fanta("PN", {}, wire)
-    assert frame == "PN#3#64#%"
-    assert len(_fanta_args(frame)) == 2
-
-
-def test_legacy_fanta_ct_omits_client_server_flag():
+def test_fanta_ct_is_spec_canonical():
     client = aolib.wire.encode(s2c_schemas["CT"], {"name": "Bob", "message": "hi"}, "fanta")
     server = aolib.wire.encode(
         s2c_schemas["CT"], {"name": "S", "message": "hi", "is_from_server": True}, "fanta"
     )
-    assert packets.legacy_fanta("CT", {"is_from_server": False}, client) == "CT#Bob#hi#%"
-    assert packets.legacy_fanta("CT", {"is_from_server": True}, server) == "CT#S#hi#1#%"
+    assert client == "CT#Bob#hi#0#%"
+    assert server == "CT#S#hi#1#%"
 
 
-def test_legacy_ms_frame_matches_master_slot_layout():
-    """Old KFO clients index these slots directly: 36 args, effect at 29, extras 30-35."""
+def test_fanta_ms_is_spec_shape_without_kfo_extras():
+    """Fanta carries the 30 spec slots; KFO triplex/video are JSON-only."""
     vector = next(v for v in VECTORS if v["header"] == "MS" and v["direction"] != "c2s")
-    args = _fanta_args(_legacy_ms_frame(vector["packet"]))
-    assert len(args) == 36
-    assert args[29] == ""  # empty effect slot, not "||"
-    assert args[30:36] == ["-1", "", "", "", "0", ""]  # third_charid..video
+    frame = aolib.wire.encode(packets.MS_TO_CLIENT, vector["packet"], "fanta")
+    assert len(_fanta_args(frame)) == 30
+
+    json_wire = aolib.wire.encode(
+        packets.MS_TO_CLIENT,
+        {**vector["packet"], "$extras": {"third_charid": 2, "video": "vid"}},
+        "json",
+    )
+    decoded = json.loads(json_wire)
+    assert decoded["third_charid"] == 2
+    assert decoded["video"] == "vid"
 
 
-def test_legacy_rt_frames_keep_legacy_arity():
-    assert packets.rt_fanta({"legacy_args": ("testimony1",)}) == "RT#testimony1#%"
-    assert packets.rt_fanta({"legacy_args": ("testimony1", "1")}) == "RT#testimony1#1#%"
-    assert packets.rt_fanta({"animation": "not_guilty"}) == "RT#judgeruling#%"
-    assert packets.rt_fanta({"animation": "guilty"}) == "RT#judgeruling#1#%"
-    assert packets.rt_fanta({"animation": "custom", "name": "knock"}) == "RT#knock#%"
+def test_fanta_pu_maps_spec_types_and_skips_kfo_types():
+    assert packets.pu_fanta({"id": 1, "type": "0", "data": "x"})["type"] == "ooc_name"
+    assert packets.pu_fanta({"id": 1, "type": "3", "data": "x"})["type"] == "area_id"
+    assert packets.pu_fanta({"id": 1, "type": "4", "data": "x"}) is None
+
+    mapped = packets.pu_fanta({"id": 1, "type": "1", "data": "x"})
+    assert aolib.wire.encode(s2c_schemas["PU"], mapped, "fanta") == "PU#1#1#x#%"
 
 
-def test_legacy_mc_preserves_raw_channel():
-    wire = aolib.wire.encode(
+def test_fanta_sc_uses_spec_char_objects():
+    frame = aolib.wire.encode(s2c_schemas["SC"], {"char_data": [{"name": "Phoenix"}]}, "fanta")
+    assert frame == "SC#Phoenix&&#%"
+
+
+def test_fanta_rt_is_spec_canonical():
+    witness = aolib.wire.encode(s2c_schemas["RT"], {"animation": "witness_testimony"}, "fanta")
+    end = aolib.wire.encode(s2c_schemas["RT"], {"animation": "end_animation"}, "fanta")
+    knock = aolib.wire.encode(s2c_schemas["RT"], {"animation": "custom", "name": "knock"}, "fanta")
+    assert witness == "RT#testimony1#0#%"
+    assert end == "RT#testimony1#1#%"
+    assert knock == "RT#knock#%"
+
+
+def test_fanta_mc_channel_is_spec_enum():
+    frame = aolib.wire.encode(
         s2c_schemas["MC"],
         {
             "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
@@ -216,35 +230,11 @@ def test_legacy_mc_preserves_raw_channel():
         },
         "fanta",
     )
-    frame = packets.legacy_fanta("MC", {"channel_raw": 3}, wire)
-    assert frame == "MC#s.mp3#-1##1#3#0#%"
+    assert frame == "MC#s.mp3#-1##1#1#0#%"
 
 
-def test_old_client_parser_accepts_every_legacy_frame():
-    """Every reshaped frame stays parseable by a slot-counting AO2 client."""
-    frames = [
-        ("PN", packets.legacy_fanta("PN", {}, aolib.wire.encode(
-            s2c_schemas["PN"], {"player_count": 1, "max_players": 64}, "fanta")), 2),
-        ("CT", packets.legacy_fanta("CT", {"is_from_server": False}, aolib.wire.encode(
-            s2c_schemas["CT"], {"name": "Bob", "message": "hi"}, "fanta")), 2),
-        ("CT", packets.legacy_fanta("CT", {"is_from_server": True}, aolib.wire.encode(
-            s2c_schemas["CT"], {"name": "S", "message": "hi", "is_from_server": True}, "fanta")), 3),
-        ("MC", packets.legacy_fanta("MC", {"channel_raw": 3}, aolib.wire.encode(
-            s2c_schemas["MC"], {
-                "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
-                "channel": "ambience", "effects": {},
-            }, "fanta")), 6),
-        ("RT", packets.rt_fanta({"legacy_args": ("testimony1",)}), 1),
-        ("RT", packets.rt_fanta({"legacy_args": ("testimony1", "1")}), 2),
-    ]
-    for header, frame, expected in frames:
-        args = _fanta_args(frame)
-        assert frame.startswith(header + "#") and frame.endswith("#%")
-        assert len(args) == expected, (header, frame)
-
-
-def test_client_writes_legacy_frames_end_to_end():
-    """The real send path (encode -> shim) writes master-shaped frames."""
+def test_client_writes_spec_fanta_end_to_end():
+    """The real send path emits spec Fanta; KFO extras stay off the wire."""
     from tests.mock.mocks import MockClient
 
     class RecordingTransport:
@@ -259,20 +249,20 @@ def test_client_writes_legacy_frames_end_to_end():
     client.send_packet("PN", {"player_count": 3, "max_players": 64})
     client.send_packet("CT", {"name": "Bob", "message": "hi"})
     client.send_packet("CT", {"name": "S", "message": "hi", "is_from_server": True})
-    client.send_packet("RT", {"legacy_args": ("testimony1",)})
+    client.send_packet("RT", {"animation": "witness_testimony"})
     client.send_packet("RT", {"animation": "custom", "name": "knock"})
     client.send_packet("MC", {
         "name": "s.mp3", "char_id": -1, "showname": "", "looping": True,
-        "channel": "ambience", "channel_raw": 3, "effects": {},
+        "channel": "ambience", "effects": {},
     })
 
     assert [w.decode("utf-8") for w in transport.writes] == [
-        "PN#3#64#%",
-        "CT#Bob#hi#%",
+        "PN#3#64##%",
+        "CT#Bob#hi#0#%",
         "CT#S#hi#1#%",
-        "RT#testimony1#%",
+        "RT#testimony1#0#%",
         "RT#knock#%",
-        "MC#s.mp3#-1##1#3#0#%",
+        "MC#s.mp3#-1##1#1#0#%",
     ]
 
 
