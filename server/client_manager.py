@@ -5,17 +5,22 @@ import time
 import math
 import os
 import hmac
+import logging
 import arrow
 from heapq import heappop, heappush
 
+import aolib
 
 from server import database
 from server.constants import TargetType, BroadcastType, encode_ao_packet, contains_URL, derelative
 from server.exceptions import ClientError, AreaError, ServerError
 from server.constants import _SYSTEM_IPID
+from server.network import packets  # noqa: F401  registers KFO custom packets
 
 import oyaml as yaml  # ordered yaml
 import json
+
+logger = logging.getLogger("client")
 
 
 class ClientManager:
@@ -244,6 +249,43 @@ class ClientManager:
             self._monitors_self_intercept = True
 
             self.is_remote_client = False
+
+            self.ao = aolib.client(
+                aolib.SessionConfig(
+                    send=self._write_wire,
+                    on_malformed_frame=self._ao_malformed_frame,
+                    on_unknown_header=self._ao_unknown_header,
+                    on_decode_error=self._ao_decode_error,
+                    on_unhandled=self._ao_unhandled,
+                    on_handler_error=self._ao_handler_error,
+                )
+            )
+
+        @property
+        def json_mode(self):
+            """Whether this client's aolib session speaks the JSON envelope."""
+            return self.ao.json_mode
+
+        def _write_wire(self, wire):
+            """Ship one aolib-encoded frame to the transport."""
+            self.send_raw_message(wire)
+
+        def _ao_malformed_frame(self, error, wire):
+            logger.debug("Malformed frame from %s: %s", self.ipid, error)
+
+        def _ao_unknown_header(self, header, wire):
+            logger.debug("Unknown header '%s' from %s", header, self.ipid)
+
+        def _ao_decode_error(self, header, error, wire):
+            logger.warning("Failed to decode %s from %s: %s", header, self.ipid, error)
+
+        def _ao_unhandled(self, header, packet):
+            logger.debug("No handler for '%s' from %s", header, self.ipid)
+
+        def _ao_handler_error(self, header, error, packet):
+            logger.exception("Unhandled exception processing '%s' from %s", header, self.ipid)
+            self.send_command("KK", "An internal server error occurred. Please reconnect.")
+            self.disconnect()
 
         def send_raw_message(self, msg):
             """
