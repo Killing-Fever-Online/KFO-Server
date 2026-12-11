@@ -1,9 +1,12 @@
+"""KFO-Server main server class."""
+
 import sys
 import logging
 import asyncio
 import importlib
 import traceback
 
+import aolib
 import websockets
 import geoip2.database
 import aiohttp
@@ -275,13 +278,10 @@ class TsuServer3:
 
         for line, rangeBan in enumerate(self.ipRange_bans):
             if rangeBan != "" and ((peername.startswith(rangeBan) and (rangeBan.endswith('.') or rangeBan.endswith(':'))) or asn == rangeBan):
-                msg = "BD#"
-                msg += "Abuse\r\n"
-                msg += f"ID: {line}\r\n"
-                msg += "Until: N/A"
-                msg += "#%"
-
-                transport.write(msg.encode("utf-8"))
+                reason = f"Abuse\r\nID: {line}\r\nUntil: N/A"
+                transport.write(
+                    aolib.wire.encode(aolib.wire.s2c_schemas["BD"], {"reason": reason}, "fanta").encode("utf-8")
+                )
                 raise ClientError
 
         c = self.client_manager.new_client(transport)

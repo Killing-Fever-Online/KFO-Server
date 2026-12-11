@@ -373,7 +373,7 @@ class ClientManager:
             self._listeners = [cb for cb in self._listeners if cb is not callback]
 
         def _notify_monitors(self, command, args):
-            """Forward an OOC (CT) or IC (MS) packet this client receives to listeners."""
+            """Forward an OOC (CT) packet this client receives to listeners."""
             if not self._listeners or not self._monitors_self_intercept:
                 return
             area = self.area
@@ -386,34 +386,6 @@ class ClientManager:
                     "hub_name": area.area_manager.name if area and area.area_manager else "?",
                     "name": str(args[0]).replace("<dollar>", "$"),
                     "msg": str(args[1]) if len(args) > 1 else "",
-                    "ts": time.time(),
-                }
-            elif command == "MS" and len(args) >= 16:
-                cid = args[8] if len(args) > 8 else -1
-                char_name = ""
-                client_id = -1
-                if area:
-                    for c in area.clients:
-                        if c.char_id == cid:
-                            client_id = c.id
-                            char_name = getattr(c, "char_name", "")
-                            break
-                    if not char_name:
-                        try:
-                            char_name = area.area_manager.char_list[cid]
-                        except (IndexError, KeyError, TypeError, AttributeError):
-                            pass
-                entry = {
-                    "type": "ic",
-                    "area_id": area.id if area else -1,
-                    "area_name": area.name if area else "?",
-                    "hub_id": area.area_manager.id if area and area.area_manager else -1,
-                    "hub_name": area.area_manager.name if area and area.area_manager else "?",
-                    "client_id": client_id,
-                    "char_name": char_name,
-                    "showname": str(args[15]) if len(args) > 15 else "",
-                    "text": str(args[4]) if len(args) > 4 else "",
-                    "color": args[14] if len(args) > 14 else 0,
                     "ts": time.time(),
                 }
             else:
@@ -2890,7 +2862,9 @@ class ClientManager:
         try:
             user_id = heappop(self.cur_id)
         except IndexError:
-            transport.write(b"BD#This server is full.#%")
+            transport.write(
+                aolib.wire.encode(aolib.wire.s2c_schemas["BD"], {"reason": "This server is full."}, "fanta").encode("utf-8")
+            )
             raise ClientError
 
         peername = transport.get_extra_info("peername")[0]
