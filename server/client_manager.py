@@ -12,7 +12,7 @@ from heapq import heappop, heappush
 import aolib
 
 from server import database
-from server.constants import TargetType, BroadcastType, encode_ao_packet, contains_URL, derelative
+from server.constants import TargetType, BroadcastType, contains_URL, derelative
 from server.exceptions import ClientError, AreaError, ServerError
 from server.constants import _SYSTEM_IPID
 from server.network import packets  # noqa: F401  registers KFO custom packets
@@ -288,13 +288,64 @@ class ClientManager:
             self.disconnect()
 
         def send_ms(self, packet, **extras):
-            """Send MS; KFO's triplex/video slots extend the Fanta frame."""
+            """Send MS through aolib; KFO's triplex/video slots extend the frame."""
+            packet = dict(packet)
+            if packet.get("side", "") == "":
+                last = self.area.last_ic_message if self.area else None
+                if last is not None:
+                    packet["side"] = last["side"]
+                elif self.area is not None and len(self.area.pos_lock) > 0:
+                    packet["side"] = self.area.pos_lock[0]
+            evidence = packet.get("evidence_id", 0)
+            for index, value in enumerate(self.evi_list):
+                if value == evidence:
+                    packet["evidence_id"] = index
+                    break
+            self._notify_ic(packet)
             merged = {**packets.MS_EXTRAS, **extras}
             if self.ao.json_mode:
                 self.ao.send.MS({**packet, "$extras": merged})
                 return
             wire = aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta")
             self._write_wire(packets.extend_fanta(wire, *merged.values()))
+
+        def _notify_ic(self, packet):
+            """Forward an outgoing IC message to monitor listeners (GM panel)."""
+            if not self._listeners or not self._monitors_self_intercept:
+                return
+            area = self.area
+            cid = packet.get("char_id", -1)
+            char_name = ""
+            client_id = -1
+            if area:
+                for c in area.clients:
+                    if c.char_id == cid:
+                        client_id = c.id
+                        char_name = getattr(c, "char_name", "")
+                        break
+                if not char_name:
+                    try:
+                        char_name = area.area_manager.char_list[cid]
+                    except (IndexError, KeyError, TypeError, AttributeError):
+                        pass
+            entry = {
+                "type": "ic",
+                "area_id": area.id if area else -1,
+                "area_name": area.name if area else "?",
+                "hub_id": area.area_manager.id if area and area.area_manager else -1,
+                "hub_name": area.area_manager.name if area and area.area_manager else "?",
+                "client_id": client_id,
+                "char_name": char_name,
+                "showname": packet.get("showname", ""),
+                "text": packet.get("message", ""),
+                "color": packet.get("text_color", 0),
+                "ts": time.time(),
+            }
+            for cb in list(self._listeners):
+                try:
+                    cb(entry)
+                except Exception:
+                    pass
 
         def send_bn(self, background, position="", overlay="", mode=1):
             """Send BN; KFO's overlay/mode slots extend the Fanta frame."""
@@ -381,26 +432,40 @@ class ClientManager:
             :param *args: list of arguments
             """
             self._notify_monitors(command, args)
-            if args:
-                # Music packet
-                if command == "MC":
-                    channel = int(args[4])
-                    # If this MC packet is using multilayer audio and the client doesn't support it
-                    # ...or we got an invalid channel
-                    if channel < 0 or (channel > 0 and not self.has_multilayer_audio):
-                        # Ignore the packet, don't send the music
-                        return
-                    if channel in [0, 1]:
-                        self.playing_audio[channel] = args[0]
-            command, *args = encode_ao_packet([command] + list(args))
-            message = f"{command}#"
-            for arg in args:
-                # Evidence packet uses tuples to construct its evidence entries
-                if type(arg) is tuple:
-                    # AO2 evidence packet uses & to separate pieces of evidence
-                    arg = "&".join(arg)
-                message += f"{arg}#"
-            self.send_raw_message(message + "%")
+            if command == "MC" and len(args) > 4:
+                channel = int(args[4])
+                # If this MC packet is using multilayer audio and the client doesn't support it
+                # ...or we got an invalid channel
+                if channel < 0 or (channel > 0 and not self.has_multilayer_audio):
+                    # Ignore the packet, don't send the music
+                    return
+                if channel in [0, 1]:
+                    self.playing_audio[channel] = args[0]
+            try:
+                packet, extras = packets.from_args(command, args)
+            except KeyError:
+                logger.warning("Unknown outgoing packet '%s' to %s", command, self.ipid)
+                return
+            self._send_packet(command, packet, extras)
+
+        def _send_packet(self, header, packet, extras=None):
+            """Emit one packet through aolib, applying KFO packet variants."""
+            extras = extras or {}
+            if header == "MS":
+                self.send_ms(packet, **extras)
+            elif header == "BN":
+                self.send_bn(
+                    packet.get("background", ""), packet.get("position", ""),
+                    extras.get("overlay", ""), extras.get("mode", 1),
+                )
+            elif header in packets.CUSTOM_HEADERS:
+                self.ao.send_custom(header, packet)
+            elif header in ("PU", "SC"):
+                schema = packets.PU_TO_CLIENT if header == "PU" else packets.SC_TO_CLIENT
+                mode = "json" if self.ao.json_mode else "fanta"
+                self._write_wire(aolib.wire.encode(schema, packet, mode))
+            else:
+                getattr(self.ao.send, header)(packet)
 
         def send_ooc(self, msg):
             """

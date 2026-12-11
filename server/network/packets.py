@@ -209,6 +209,30 @@ MS_TO_CLIENT = _widen_ms(aolib.wire.s2c_schemas["MS"])
 MS_TO_SERVER = _widen_ms(aolib.wire.c2s_schemas["MS"])
 
 
+def _widen_pu(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """KFO PU adds desc/format/commands/category-name update types."""
+    schema = copy.deepcopy(schema)
+    schema["properties"]["type"] = {"type": "string", "description": "Field selector; KFO adds 4-7."}
+    return schema
+
+
+PU_TO_CLIENT = _widen_pu(aolib.wire.s2c_schemas["PU"])
+
+
+def _sc_names(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """KFO's SC carries bare character folder names."""
+    schema = copy.deepcopy(schema)
+    schema["properties"]["char_data"]["items"] = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+    }
+    return schema
+
+
+SC_TO_CLIENT = _sc_names(aolib.wire.s2c_schemas["SC"])
+
+
 def _dro_ms(schema: Dict[str, Any]) -> Dict[str, Any]:
     """DRO reads legacy slots 16-21 as single tokens, not AO2 objects."""
     schema = copy.deepcopy(schema)
@@ -274,7 +298,7 @@ def from_positional(header: str, args: list) -> tuple:
             "char_id": _int(arg(1, -1), -1),
             "showname": str(arg(2)),
             "looping": str(arg(3, "0")) not in ("0", ""),
-            "channel": "ambience" if str(arg(4, "0")) == "1" else "music",
+            "channel": "ambience" if _int(arg(4, 0)) > 0 else "music",
             "effects": _music_effects(arg(5, 0)),
         }, {}
     if header == "BN":
@@ -292,6 +316,111 @@ def from_positional(header: str, args: list) -> tuple:
     if header == "ST":
         return {"subtheme": str(arg(0)), "reload": str(arg(1, "1")) in ("1", "true")}, {}
     raise ValueError(f"demo packet header {header!r} is not supported")
+
+
+PLAYER_LIST_TYPES = ("ooc_name", "char_name", "showname", "area_id")
+TIMER_COMMANDS = ("start", "pause", "show", "hide")
+AREA_UPDATE_TYPES = ("player_count", "status", "case_manager", "locked")
+
+
+def from_args(header: str, args: tuple) -> tuple:
+    """Convert a legacy positional send_command call into (packet, extras)."""
+    args = tuple(args)
+
+    def arg(index, default=""):
+        return args[index] if index < len(args) else default
+
+    def text_list(values):
+        return [str(value) for value in values]
+
+    def flatten(values):
+        if len(values) == 1 and isinstance(values[0], (list, tuple, set)):
+            return list(values[0])
+        return list(values)
+
+    if header in ("MS", "RT", "BN", "CT", "MC", "HP", "JD", "GM", "ST"):
+        return from_positional(header, list(args))
+    if header in ("KK", "KB", "BD", "BB", "ZZ", "SP", "ASS", "JSN", "TOD"):
+        field = {
+            "KK": "reason", "KB": "reason", "BD": "reason", "BB": "message", "ZZ": "reason",
+            "SP": "side", "ASS": "asset_url", "JSN": "data", "TOD": "time",
+        }[header]
+        return {field: str(arg(0))}, {}
+    if header == "FL":
+        return {"features": text_list(flatten(args))}, {}
+    if header == "FA":
+        return {"areas": text_list(flatten(args))}, {}
+    if header in ("SM", "FM"):
+        return {"music_list": [{"name": str(name)} for name in flatten(args)]}, {}
+    if header == "SC":
+        return {"char_data": [{"name": str(name)} for name in flatten(args)]}, {}
+    if header == "SI":
+        return {"char_count": _int(arg(0)), "evi_count": _int(arg(1)), "mus_count": _int(arg(2))}, {}
+    if header == "PN":
+        return {"player_count": _int(arg(0)), "max_players": _int(arg(1)), "server_description": str(arg(2))}, {}
+    if header == "ID":
+        return {"player_id": _int(arg(0)), "software": str(arg(1)), "version": str(arg(2))}, {}
+    if header == "decryptor":
+        return {"value": str(arg(0))}, {}
+    if header == "PR":
+        return {"id": _int(arg(0)), "type": "remove" if str(arg(1)) == "1" else "add"}, {}
+    if header == "PU":
+        return {"id": _int(arg(0)), "type": str(_int(arg(1))), "data": str(arg(2))}, {}
+    if header == "PV":
+        return {"player_id": _int(arg(0)), "char_id": _int(arg(2))}, {}
+    if header == "CharsCheck":
+        return {"taken": ["taken" if _int(value) != 0 else "free" for value in flatten(args)]}, {}
+    if header == "LE":
+        evidence = []
+        for entry in args:
+            parts = list(entry) if isinstance(entry, (tuple, list)) else [str(entry)]
+            parts += [""] * (3 - len(parts))
+            evidence.append({"name": str(parts[0]), "description": str(parts[1]), "image": str(parts[2])})
+        return {"evidence": evidence}, {}
+    if header == "ARUP":
+        kind = _int(arg(0))
+        values = list(args[1:])
+        if kind == 0:
+            values = [_int(value) for value in values]
+        else:
+            values = text_list(values)
+        return {"update_type": AREA_UPDATE_TYPES[kind] if 0 <= kind < 4 else "status", "update_data": values}, {}
+    if header == "TI":
+        return {"timer_id": _int(arg(0)), "command": TIMER_COMMANDS[_int(arg(1))] if _int(arg(1)) in range(4) else "start",
+                "time": _int(arg(2))}, {}
+    if header == "CU":
+        return {"authority": _int(arg(0)), "action": _int(arg(1)), "char_name": str(arg(2)), "link": str(arg(3))}, {}
+    if header == "TT":
+        return {"state": _int(arg(0)), "char_name": str(arg(1)), "emote": str(arg(2))}, {}
+    if header == "SD":
+        joined = str(arg(0))
+        return {"positions": joined.split("*") if joined else []}, {}
+    if header == "LP":
+        entries = args[0] if len(args) == 1 and isinstance(args[0], (list, tuple)) else args
+        return {"entries": text_list(entries)}, {}
+    if header == "LIST_REASON":
+        return {"reason": _int(arg(0)), "description": str(arg(1))}, {}
+    if header == "MM":
+        return {"mode": _int(arg(0))}, {}
+    if header == "client_version":
+        return {"parts": text_list(flatten(args))}, {}
+    if header == "TST":
+        return {"timer_id": _int(arg(0)), "time": _int(arg(1))}, {}
+    if header == "TSR":
+        return {"timer_id": _int(arg(0)), "format": str(arg(1))}, {}
+    if header in ("TR", "TP"):
+        return {"timer_id": _int(arg(0))}, {}
+    if header == "TSS":
+        return {"timer_id": _int(arg(0)), "step_length": _int(arg(1))}, {}
+    if header == "TSF":
+        return {"timer_id": _int(arg(0)), "interval": _int(arg(1))}, {}
+    if header == "TIN":
+        return {"timer_id": _int(arg(0)), "interval": _int(arg(1))}, {}
+    if header == "TF":
+        return {"timer_id": _int(arg(0)), "format": str(arg(1)), "time": _int(arg(2))}, {}
+    if header in ("ackMS", "joined_area", "CHECK", "DONE"):
+        return {}, {}
+    raise KeyError(header)
 
 
 def ms_packet(msg_type, pre, folder, anim, text, pos, sfx, emote_mod, cid, sfx_delay, button,
