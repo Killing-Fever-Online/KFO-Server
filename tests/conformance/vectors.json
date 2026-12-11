@@ -1,0 +1,1046 @@
+[
+  {
+    "id": "MS-to-client-pair",
+    "direction": "s2c",
+    "header": "MS",
+    "packet": {
+      "desk_modifier": "shown",
+      "preanim": "-",
+      "character": "Phoenix",
+      "emote": "normal",
+      "message": "Objection! #1 & more % $",
+      "side": "def",
+      "sfx_name": "1",
+      "emote_modifier": "preanim",
+      "char_id": 1,
+      "sfx_delay": 0,
+      "shout_modifier": "objection",
+      "evidence_id": 0,
+      "flip": "horizontal",
+      "realization": false,
+      "text_color": "red",
+      "showname": "",
+      "paired_charid": 2,
+      "paired_order": 1,
+      "paired_name": "Maya",
+      "paired_emote": "normal",
+      "offset": {
+        "x": 25,
+        "y": -33
+      },
+      "paired_offset": {
+        "x": -25,
+        "y": 33
+      },
+      "paired_flip": "none",
+      "noninterrupting_preanim": true,
+      "sfx_looping": false,
+      "screenshake": false,
+      "frames_shake": "-",
+      "frames_realization": "-",
+      "frames_sfx": "-",
+      "additive": false,
+      "effect": {
+        "name": "",
+        "folder": "",
+        "sound": ""
+      }
+    },
+    "fanta": "MS#1#-#Phoenix#normal#Objection! <num>1 <and> more <percent> <dollar>#def#1#1#1#0#2#0#1#0#2##2^1#Maya#normal#25&-33#-25&33#0#1#0#0#-#-#-#0#||#%",
+    "json": "{\"$header\":\"MS\",\"desk_modifier\":\"shown\",\"preanim\":\"-\",\"character\":\"Phoenix\",\"emote\":\"normal\",\"message\":\"Objection! #1 & more % $\",\"side\":\"def\",\"sfx_name\":\"1\",\"emote_modifier\":\"preanim\",\"char_id\":1,\"sfx_delay\":0,\"shout_modifier\":\"objection\",\"evidence_id\":0,\"flip\":\"horizontal\",\"realization\":false,\"text_color\":\"red\",\"showname\":\"\",\"paired_charid\":2,\"paired_order\":1,\"paired_name\":\"Maya\",\"paired_emote\":\"normal\",\"offset\":{\"x\":25,\"y\":-33},\"paired_offset\":{\"x\":-25,\"y\":33},\"paired_flip\":\"none\",\"noninterrupting_preanim\":true,\"sfx_looping\":false,\"screenshake\":false,\"frames_shake\":\"-\",\"frames_realization\":\"-\",\"frames_sfx\":\"-\",\"additive\":false,\"effect\":{\"name\":\"\",\"folder\":\"\",\"sound\":\"\"}}"
+  },
+  {
+    "id": "CT-escape",
+    "direction": "s2c",
+    "header": "CT",
+    "packet": {
+      "name": "KFO",
+      "message": "Hello #1 100% & $5",
+      "is_from_server": true
+    },
+    "fanta": "CT#KFO#Hello <num>1 100<percent> <and> <dollar>5#1#%",
+    "json": "{\"$header\":\"CT\",\"name\":\"KFO\",\"message\":\"Hello #1 100% & $5\",\"is_from_server\":true}"
+  },
+  {
+    "id": "CT-server-default",
+    "direction": "s2c",
+    "header": "CT",
+    "packet": {
+      "name": "KFO",
+      "message": "msg",
+      "is_from_server": false
+    },
+    "fanta": "CT#KFO#msg#0#%",
+    "json": "{\"$header\":\"CT\",\"name\":\"KFO\",\"message\":\"msg\",\"is_from_server\":false}"
+  },
+  {
+    "id": "MC-full",
+    "direction": "s2c",
+    "header": "MC",
+    "packet": {
+      "name": "sounds/music/track.mp3",
+      "char_id": -1,
+      "showname": "",
+      "looping": true,
+      "channel": "music",
+      "effects": {
+        "fade_in": true,
+        "fade_out": true,
+        "sync_position": true
+      }
+    },
+    "fanta": "MC#sounds/music/track.mp3#-1##1#0#7#%",
+    "json": "{\"$header\":\"MC\",\"name\":\"sounds/music/track.mp3\",\"char_id\":-1,\"showname\":\"\",\"looping\":true,\"channel\":\"music\",\"effects\":{\"fade_in\":true,\"fade_out\":true,\"sync_position\":true}}"
+  },
+  {
+    "id": "MC-ambience",
+    "direction": "s2c",
+    "header": "MC",
+    "packet": {
+      "name": "sounds/ambience/rain.mp3",
+      "char_id": -1,
+      "showname": "",
+      "looping": true,
+      "channel": "ambience",
+      "effects": {
+        "fade_in": true,
+        "fade_out": false,
+        "sync_position": true
+      }
+    },
+    "fanta": "MC#sounds/ambience/rain.mp3#-1##1#1#5#%",
+    "json": "{\"$header\":\"MC\",\"name\":\"sounds/ambience/rain.mp3\",\"char_id\":-1,\"showname\":\"\",\"looping\":true,\"channel\":\"ambience\",\"effects\":{\"fade_in\":true,\"fade_out\":false,\"sync_position\":true}}"
+  },
+  {
+    "id": "BN-plain",
+    "direction": "s2c",
+    "header": "BN",
+    "packet": {
+      "background": "default",
+      "position": "def"
+    },
+    "fanta": "BN#default#def#%",
+    "json": "{\"$header\":\"BN\",\"background\":\"default\",\"position\":\"def\"}"
+  },
+  {
+    "id": "HP-defense",
+    "direction": "s2c",
+    "header": "HP",
+    "packet": {
+      "bar": "defense",
+      "value": 10
+    },
+    "fanta": "HP#1#10#%",
+    "json": "{\"$header\":\"HP\",\"bar\":\"defense\",\"value\":10}"
+  },
+  {
+    "id": "HP-prosecution",
+    "direction": "s2c",
+    "header": "HP",
+    "packet": {
+      "bar": "prosecution",
+      "value": 3
+    },
+    "fanta": "HP#2#3#%",
+    "json": "{\"$header\":\"HP\",\"bar\":\"prosecution\",\"value\":3}"
+  },
+  {
+    "id": "RT-testimony",
+    "direction": "s2c",
+    "header": "RT",
+    "packet": {
+      "animation": "witness_testimony"
+    },
+    "fanta": "RT#testimony1#0#%",
+    "json": "{\"$header\":\"RT\",\"animation\":\"witness_testimony\",\"name\":\"\"}"
+  },
+  {
+    "id": "RT-verdict",
+    "direction": "s2c",
+    "header": "RT",
+    "packet": {
+      "animation": "guilty"
+    },
+    "fanta": "RT#judgeruling#1#%",
+    "json": "{\"$header\":\"RT\",\"animation\":\"guilty\",\"name\":\"\"}"
+  },
+  {
+    "id": "RT-custom-knock",
+    "direction": "s2c",
+    "header": "RT",
+    "packet": {
+      "animation": "custom",
+      "name": "knock"
+    },
+    "fanta": "RT#knock#%",
+    "json": "{\"$header\":\"RT\",\"animation\":\"custom\",\"name\":\"knock\"}"
+  },
+  {
+    "id": "JD-pos",
+    "direction": "s2c",
+    "header": "JD",
+    "packet": {
+      "state": "by_position"
+    },
+    "fanta": "JD#-1#%",
+    "json": "{\"$header\":\"JD\",\"state\":\"by_position\"}"
+  },
+  {
+    "id": "PR-add",
+    "direction": "s2c",
+    "header": "PR",
+    "packet": {
+      "id": 3,
+      "type": "add"
+    },
+    "fanta": "PR#3#0#%",
+    "json": "{\"$header\":\"PR\",\"id\":3,\"type\":\"add\"}"
+  },
+  {
+    "id": "PR-remove",
+    "direction": "s2c",
+    "header": "PR",
+    "packet": {
+      "id": 3,
+      "type": "remove"
+    },
+    "fanta": "PR#3#1#%",
+    "json": "{\"$header\":\"PR\",\"id\":3,\"type\":\"remove\"}"
+  },
+  {
+    "id": "PU-showname",
+    "direction": "s2c",
+    "header": "PU",
+    "packet": {
+      "id": 3,
+      "type": "showname",
+      "data": "Nick"
+    },
+    "fanta": "PU#3#2#Nick#%",
+    "json": "{\"$header\":\"PU\",\"id\":3,\"type\":\"showname\",\"data\":\"Nick\"}"
+  },
+  {
+    "id": "PV-select",
+    "direction": "s2c",
+    "header": "PV",
+    "packet": {
+      "player_id": 3,
+      "char_id": 1
+    },
+    "fanta": "PV#3#CID#1#%",
+    "json": "{\"$header\":\"PV\",\"player_id\":3,\"_cid\":\"CID\",\"char_id\":1}"
+  },
+  {
+    "id": "SC-list",
+    "direction": "s2c",
+    "header": "SC",
+    "packet": {
+      "char_data": [
+        {
+          "name": "Phoenix"
+        },
+        {
+          "name": "Maya"
+        }
+      ]
+    },
+    "fanta": "SC#Phoenix&&#Maya&&#%",
+    "json": "{\"$header\":\"SC\",\"char_data\":[{\"name\":\"Phoenix\"},{\"name\":\"Maya\"}]}"
+  },
+  {
+    "id": "SM-list",
+    "direction": "s2c",
+    "header": "SM",
+    "packet": {
+      "music_list": [
+        {
+          "name": "Hub"
+        },
+        {
+          "name": "sounds/music/a.mp3"
+        }
+      ]
+    },
+    "fanta": "SM#Hub#sounds/music/a.mp3#%",
+    "json": "{\"$header\":\"SM\",\"music_list\":[{\"name\":\"Hub\"},{\"name\":\"sounds/music/a.mp3\"}]}"
+  },
+  {
+    "id": "FA-list",
+    "direction": "s2c",
+    "header": "FA",
+    "packet": {
+      "areas": [
+        "Hub",
+        "Area 1",
+        "Area 2"
+      ]
+    },
+    "fanta": "FA#Hub#Area 1#Area 2#%",
+    "json": "{\"$header\":\"FA\",\"areas\":[\"Hub\",\"Area 1\",\"Area 2\"]}"
+  },
+  {
+    "id": "FM-list",
+    "direction": "s2c",
+    "header": "FM",
+    "packet": {
+      "music_list": [
+        {
+          "name": "Category"
+        },
+        {
+          "name": "sounds/music/a.mp3"
+        }
+      ]
+    },
+    "fanta": "FM#Category#sounds/music/a.mp3#%",
+    "json": "{\"$header\":\"FM\",\"music_list\":[{\"name\":\"Category\"},{\"name\":\"sounds/music/a.mp3\"}]}"
+  },
+  {
+    "id": "FL-features",
+    "direction": "s2c",
+    "header": "FL",
+    "packet": {
+      "features": [
+        "arup",
+        "effects",
+        "y_offset"
+      ]
+    },
+    "fanta": "FL#arup#effects#y_offset#%",
+    "json": "{\"$header\":\"FL\",\"features\":[\"arup\",\"effects\",\"y_offset\"]}"
+  },
+  {
+    "id": "SI-sizes",
+    "direction": "s2c",
+    "header": "SI",
+    "packet": {
+      "char_count": 2,
+      "evi_count": 0,
+      "mus_count": 3
+    },
+    "fanta": "SI#2#0#3#%",
+    "json": "{\"$header\":\"SI\",\"char_count\":2,\"evi_count\":0,\"mus_count\":3}"
+  },
+  {
+    "id": "LE-evidence",
+    "direction": "s2c",
+    "header": "LE",
+    "packet": {
+      "evidence": [
+        {
+          "name": "Attorney's Badge",
+          "description": "It's a badge #1 & 100% $5",
+          "image": "badge.png"
+        }
+      ]
+    },
+    "fanta": "LE#Attorney's Badge&It's a badge <num>1 <and> 100<percent> <dollar>5&badge.png#%",
+    "json": "{\"$header\":\"LE\",\"evidence\":[{\"name\":\"Attorney's Badge\",\"description\":\"It's a badge #1 & 100% $5\",\"image\":\"badge.png\"}]}"
+  },
+  {
+    "id": "ARUP-players",
+    "direction": "s2c",
+    "header": "ARUP",
+    "packet": {
+      "update_type": "player_count",
+      "update_data": [
+        -1,
+        2,
+        3
+      ]
+    },
+    "fanta": "ARUP#0#-1#2#3#%",
+    "json": "{\"$header\":\"ARUP\",\"update_type\":\"player_count\",\"update_data\":[-1,2,3]}"
+  },
+  {
+    "id": "ARUP-status",
+    "direction": "s2c",
+    "header": "ARUP",
+    "packet": {
+      "update_type": "status",
+      "update_data": [
+        "IDLE",
+        "",
+        "RECESS"
+      ]
+    },
+    "fanta": "ARUP#1#IDLE##RECESS#%",
+    "json": "{\"$header\":\"ARUP\",\"update_type\":\"status\",\"update_data\":[\"IDLE\",\"\",\"RECESS\"]}"
+  },
+  {
+    "id": "ARUP-cms",
+    "direction": "s2c",
+    "header": "ARUP",
+    "packet": {
+      "update_type": "case_manager",
+      "update_data": [
+        "",
+        "Phoenix [1]"
+      ]
+    },
+    "fanta": "ARUP#2##Phoenix [1]#%",
+    "json": "{\"$header\":\"ARUP\",\"update_type\":\"case_manager\",\"update_data\":[\"\",\"Phoenix [1]\"]}"
+  },
+  {
+    "id": "ARUP-lock",
+    "direction": "s2c",
+    "header": "ARUP",
+    "packet": {
+      "update_type": "locked",
+      "update_data": [
+        "",
+        "LOCKED",
+        "SPECTATABLE"
+      ]
+    },
+    "fanta": "ARUP#3##LOCKED#SPECTATABLE#%",
+    "json": "{\"$header\":\"ARUP\",\"update_type\":\"locked\",\"update_data\":[\"\",\"LOCKED\",\"SPECTATABLE\"]}"
+  },
+  {
+    "id": "TI-start",
+    "direction": "s2c",
+    "header": "TI",
+    "packet": {
+      "timer_id": 0,
+      "command": "start",
+      "time": 5000
+    },
+    "fanta": "TI#0#0#5000#%",
+    "json": "{\"$header\":\"TI\",\"timer_id\":0,\"command\":\"start\",\"time\":5000}"
+  },
+  {
+    "id": "TI-hide",
+    "direction": "s2c",
+    "header": "TI",
+    "packet": {
+      "timer_id": 2,
+      "command": "hide",
+      "time": 0
+    },
+    "fanta": "TI#2#3#0#%",
+    "json": "{\"$header\":\"TI\",\"timer_id\":2,\"command\":\"hide\",\"time\":0}"
+  },
+  {
+    "id": "ZZ-modcall",
+    "direction": "s2c",
+    "header": "ZZ",
+    "packet": {
+      "reason": "[12:00 UTC] Phoenix called a mod"
+    },
+    "fanta": "ZZ#[12:00 UTC] Phoenix called a mod#%",
+    "json": "{\"$header\":\"ZZ\",\"reason\":\"[12:00 UTC] Phoenix called a mod\"}"
+  },
+  {
+    "id": "PN-lobby",
+    "direction": "s2c",
+    "header": "PN",
+    "packet": {
+      "player_count": 5,
+      "max_players": 20,
+      "server_description": ""
+    },
+    "fanta": "PN#5#20##%",
+    "json": "{\"$header\":\"PN\",\"player_count\":5,\"max_players\":20,\"server_description\":\"\"}"
+  },
+  {
+    "id": "ID-server",
+    "direction": "s2c",
+    "header": "ID",
+    "packet": {
+      "player_id": 1,
+      "software": "KFO-Server",
+      "version": "3.3.0"
+    },
+    "fanta": "ID#1#KFO-Server#3.3.0#%",
+    "json": "{\"$header\":\"ID\",\"player_id\":1,\"software\":\"KFO-Server\",\"version\":\"3.3.0\"}"
+  },
+  {
+    "id": "CHECK-keepalive",
+    "direction": "s2c",
+    "header": "CHECK",
+    "packet": {},
+    "fanta": "CHECK#%",
+    "json": "{\"$header\":\"CHECK\"}"
+  },
+  {
+    "id": "DONE-join",
+    "direction": "s2c",
+    "header": "DONE",
+    "packet": {},
+    "fanta": "DONE#%",
+    "json": "{\"$header\":\"DONE\"}"
+  },
+  {
+    "id": "CharsCheck-list",
+    "direction": "s2c",
+    "header": "CharsCheck",
+    "packet": {
+      "taken": [
+        "free",
+        "taken",
+        "free"
+      ]
+    },
+    "fanta": "CharsCheck#0#-1#0#%",
+    "json": "{\"$header\":\"CharsCheck\",\"taken\":[\"free\",\"taken\",\"free\"]}"
+  },
+  {
+    "id": "BB-popup",
+    "direction": "s2c",
+    "header": "BB",
+    "packet": {
+      "message": "Welcome to the area"
+    },
+    "fanta": "BB#Welcome to the area#%",
+    "json": "{\"$header\":\"BB\",\"message\":\"Welcome to the area\"}"
+  },
+  {
+    "id": "BD-ban",
+    "direction": "s2c",
+    "header": "BD",
+    "packet": {
+      "reason": "Banned"
+    },
+    "fanta": "BD#Banned#%",
+    "json": "{\"$header\":\"BD\",\"reason\":\"Banned\"}"
+  },
+  {
+    "id": "KB-ban",
+    "direction": "s2c",
+    "header": "KB",
+    "packet": {
+      "reason": "Banned"
+    },
+    "fanta": "KB#Banned#%",
+    "json": "{\"$header\":\"KB\",\"reason\":\"Banned\"}"
+  },
+  {
+    "id": "KK-kick",
+    "direction": "s2c",
+    "header": "KK",
+    "packet": {
+      "reason": "Kicked"
+    },
+    "fanta": "KK#Kicked#%",
+    "json": "{\"$header\":\"KK\",\"reason\":\"Kicked\"}"
+  },
+  {
+    "id": "ASS-url",
+    "direction": "s2c",
+    "header": "ASS",
+    "packet": {
+      "asset_url": "https://example.com/assets"
+    },
+    "fanta": "ASS#https://example.com/assets#%",
+    "json": "{\"$header\":\"ASS\",\"asset_url\":\"https://example.com/assets\"}"
+  },
+  {
+    "id": "decryptor-noencrypt",
+    "direction": "s2c",
+    "header": "decryptor",
+    "packet": {
+      "value": "NOENCRYPT"
+    },
+    "fanta": "decryptor#NOENCRYPT#%",
+    "json": "{\"$header\":\"decryptor\",\"value\":\"NOENCRYPT\"}"
+  },
+  {
+    "id": "AUTH-success",
+    "direction": "s2c",
+    "header": "AUTH",
+    "packet": {
+      "auth_state": "success"
+    },
+    "fanta": "AUTH#1#%",
+    "json": "{\"$header\":\"AUTH\",\"auth_state\":\"success\"}"
+  },
+  {
+    "id": "SP-position",
+    "direction": "s2c",
+    "header": "SP",
+    "packet": {
+      "side": "wit"
+    },
+    "fanta": "SP#wit#%",
+    "json": "{\"$header\":\"SP\",\"side\":\"wit\"}"
+  },
+  {
+    "id": "ST-subtheme",
+    "direction": "s2c",
+    "header": "ST",
+    "packet": {
+      "subtheme": "hd",
+      "reload": true
+    },
+    "fanta": "ST#hd#1#%",
+    "json": "{\"$header\":\"ST\",\"subtheme\":\"hd\",\"reload\":true}"
+  },
+  {
+    "id": "HI-handshake",
+    "direction": "c2s",
+    "header": "HI",
+    "packet": {
+      "hdid": "abc123"
+    },
+    "fanta": "HI#abc123#%",
+    "json": "{\"$header\":\"HI\",\"hdid\":\"abc123\"}"
+  },
+  {
+    "id": "ID-client",
+    "direction": "c2s",
+    "header": "ID",
+    "packet": {
+      "software": "AO2",
+      "version": "2.9.1"
+    },
+    "fanta": "ID#AO2#2.9.1#%",
+    "json": "{\"$header\":\"ID\",\"software\":\"AO2\",\"version\":\"2.9.1\"}"
+  },
+  {
+    "id": "CC-select",
+    "direction": "c2s",
+    "header": "CC",
+    "packet": {
+      "player_id": 1,
+      "char_id": 2,
+      "char_password": ""
+    },
+    "fanta": "CC#1#2##%",
+    "json": "{\"$header\":\"CC\",\"player_id\":1,\"char_id\":2,\"char_password\":\"\"}"
+  },
+  {
+    "id": "CH-keepalive",
+    "direction": "c2s",
+    "header": "CH",
+    "packet": {
+      "char_id": 2
+    },
+    "fanta": "CH#2#%",
+    "json": "{\"$header\":\"CH\",\"char_id\":2}"
+  },
+  {
+    "id": "CT-in",
+    "direction": "c2s",
+    "header": "CT",
+    "packet": {
+      "name": "Phoenix",
+      "message": "hello"
+    },
+    "fanta": "CT#Phoenix#hello#%",
+    "json": "{\"$header\":\"CT\",\"name\":\"Phoenix\",\"message\":\"hello\"}"
+  },
+  {
+    "id": "MS-to-server",
+    "direction": "c2s",
+    "header": "MS",
+    "packet": {
+      "desk_modifier": "shown",
+      "preanim": "",
+      "character": "Phoenix",
+      "emote": "normal",
+      "message": "Take that! #1",
+      "side": "def",
+      "sfx_name": "",
+      "emote_modifier": "preanim",
+      "char_id": 1,
+      "sfx_delay": 0,
+      "shout_modifier": "none",
+      "evidence_id": 0,
+      "flip": "horizontal",
+      "realization": true,
+      "text_color": "red",
+      "showname": "Nick",
+      "paired_charid": -1,
+      "paired_order": 0,
+      "offset": {
+        "x": 5,
+        "y": -3
+      },
+      "noninterrupting_preanim": false,
+      "sfx_looping": false,
+      "screenshake": false,
+      "frames_shake": "",
+      "frames_realization": "",
+      "frames_sfx": "",
+      "additive": false,
+      "effect": {
+        "name": "",
+        "folder": "",
+        "sound": ""
+      }
+    },
+    "fanta": "MS#1##Phoenix#normal#Take that! <num>1#def##1#1#0#0#0#1#1#2#Nick#-1#5&-3#0#0#0####0#||#%",
+    "json": "{\"$header\":\"MS\",\"desk_modifier\":\"shown\",\"preanim\":\"\",\"character\":\"Phoenix\",\"emote\":\"normal\",\"message\":\"Take that! #1\",\"side\":\"def\",\"sfx_name\":\"\",\"emote_modifier\":\"preanim\",\"char_id\":1,\"sfx_delay\":0,\"shout_modifier\":\"none\",\"evidence_id\":0,\"flip\":\"horizontal\",\"realization\":true,\"text_color\":\"red\",\"showname\":\"Nick\",\"paired_charid\":-1,\"paired_order\":0,\"offset\":{\"x\":5,\"y\":-3},\"noninterrupting_preanim\":false,\"sfx_looping\":false,\"screenshake\":false,\"frames_shake\":\"\",\"frames_realization\":\"\",\"frames_sfx\":\"\",\"additive\":false,\"effect\":{\"name\":\"\",\"folder\":\"\",\"sound\":\"\"}}"
+  },
+  {
+    "id": "MC-in",
+    "direction": "c2s",
+    "header": "MC",
+    "packet": {
+      "name": "sounds/music/a.mp3",
+      "char_id": 0,
+      "showname": "",
+      "effects": {
+        "fade_in": false,
+        "fade_out": false,
+        "sync_position": false
+      }
+    },
+    "fanta": "MC#sounds/music/a.mp3#0##0#%",
+    "json": "{\"$header\":\"MC\",\"name\":\"sounds/music/a.mp3\",\"char_id\":0,\"showname\":\"\",\"effects\":{\"fade_in\":false,\"fade_out\":false,\"sync_position\":false}}"
+  },
+  {
+    "id": "PE-add",
+    "direction": "c2s",
+    "header": "PE",
+    "packet": {
+      "name": "n",
+      "description": "d",
+      "image": "i.png"
+    },
+    "fanta": "PE#n#d#i.png#%",
+    "json": "{\"$header\":\"PE\",\"name\":\"n\",\"description\":\"d\",\"image\":\"i.png\"}"
+  },
+  {
+    "id": "DE-delete",
+    "direction": "c2s",
+    "header": "DE",
+    "packet": {
+      "id": 1
+    },
+    "fanta": "DE#1#%",
+    "json": "{\"$header\":\"DE\",\"id\":1}"
+  },
+  {
+    "id": "EE-edit",
+    "direction": "c2s",
+    "header": "EE",
+    "packet": {
+      "id": 1,
+      "name": "n",
+      "description": "d",
+      "image": "i.png"
+    },
+    "fanta": "EE#1#n#d#i.png#%",
+    "json": "{\"$header\":\"EE\",\"id\":1,\"name\":\"n\",\"description\":\"d\",\"image\":\"i.png\"}"
+  },
+  {
+    "id": "HP-in",
+    "direction": "c2s",
+    "header": "HP",
+    "packet": {
+      "bar": "prosecution",
+      "value": 3
+    },
+    "fanta": "HP#2#3#%",
+    "json": "{\"$header\":\"HP\",\"bar\":\"prosecution\",\"value\":3}"
+  },
+  {
+    "id": "RC-chars",
+    "direction": "c2s",
+    "header": "RC",
+    "packet": {},
+    "fanta": "RC#%",
+    "json": "{\"$header\":\"RC\"}"
+  },
+  {
+    "id": "RD-done",
+    "direction": "c2s",
+    "header": "RD",
+    "packet": {},
+    "fanta": "RD#%",
+    "json": "{\"$header\":\"RD\"}"
+  },
+  {
+    "id": "RM-music",
+    "direction": "c2s",
+    "header": "RM",
+    "packet": {},
+    "fanta": "RM#%",
+    "json": "{\"$header\":\"RM\"}"
+  },
+  {
+    "id": "RT-in",
+    "direction": "c2s",
+    "header": "RT",
+    "packet": {
+      "animation": "cross_examination"
+    },
+    "fanta": "RT#testimony2#0#%",
+    "json": "{\"$header\":\"RT\",\"animation\":\"cross_examination\",\"name\":\"\"}"
+  },
+  {
+    "id": "ZZ-in",
+    "direction": "c2s",
+    "header": "ZZ",
+    "packet": {
+      "reason": "help",
+      "reported_player_id": 3
+    },
+    "fanta": "ZZ#help#3#%",
+    "json": "{\"$header\":\"ZZ\",\"reason\":\"help\",\"reported_player_id\":3}"
+  },
+  {
+    "id": "askchaa",
+    "direction": "c2s",
+    "header": "askchaa",
+    "packet": {},
+    "fanta": "askchaa#%",
+    "json": "{\"$header\":\"askchaa\"}"
+  },
+  {
+    "id": "TT-typing",
+    "direction": "custom",
+    "header": "TT",
+    "packet": {
+      "state": 1,
+      "char_name": "Phoenix",
+      "emote": "normal"
+    },
+    "fanta": "TT#1#Phoenix#normal#%",
+    "json": "{\"$header\":\"TT\",\"state\":1,\"char_name\":\"Phoenix\",\"emote\":\"normal\"}"
+  },
+  {
+    "id": "MM-master",
+    "direction": "custom",
+    "header": "MM",
+    "packet": {
+      "mode": 1
+    },
+    "fanta": "MM#1#%",
+    "json": "{\"$header\":\"MM\",\"mode\":1}"
+  },
+  {
+    "id": "GM-subtheme",
+    "direction": "custom",
+    "header": "GM",
+    "packet": {
+      "subtheme": "day"
+    },
+    "fanta": "GM#day#%",
+    "json": "{\"$header\":\"GM\",\"subtheme\":\"day\"}"
+  },
+  {
+    "id": "TOD-time",
+    "direction": "custom",
+    "header": "TOD",
+    "packet": {
+      "time": "morning"
+    },
+    "fanta": "TOD#morning#%",
+    "json": "{\"$header\":\"TOD\",\"time\":\"morning\"}"
+  },
+  {
+    "id": "SD-poslock",
+    "direction": "custom",
+    "header": "SD",
+    "packet": {
+      "positions": [
+        "def",
+        "pro",
+        "wit"
+      ]
+    },
+    "fanta": "SD#def*pro*wit#%",
+    "json": "{\"$header\":\"SD\",\"positions\":[\"def\",\"pro\",\"wit\"]}"
+  },
+  {
+    "id": "CU-clear",
+    "direction": "custom",
+    "header": "CU",
+    "packet": {
+      "authority": 0,
+      "action": 2
+    },
+    "fanta": "CU#0#2#%",
+    "json": "{\"$header\":\"CU\",\"authority\":0,\"action\":2,\"char_name\":\"\",\"link\":\"\"}"
+  },
+  {
+    "id": "CU-add",
+    "direction": "custom",
+    "header": "CU",
+    "packet": {
+      "authority": 1,
+      "action": 1,
+      "char_name": "Phoenix",
+      "link": "http://x"
+    },
+    "fanta": "CU#1#1#Phoenix#http://x#%",
+    "json": "{\"$header\":\"CU\",\"authority\":1,\"action\":1,\"char_name\":\"Phoenix\",\"link\":\"http://x\"}"
+  },
+  {
+    "id": "CU-remove",
+    "direction": "custom",
+    "header": "CU",
+    "packet": {
+      "authority": 1,
+      "action": 0,
+      "char_name": "Phoenix"
+    },
+    "fanta": "CU#1#0#Phoenix#%",
+    "json": "{\"$header\":\"CU\",\"authority\":1,\"action\":0,\"char_name\":\"Phoenix\",\"link\":\"\"}"
+  },
+  {
+    "id": "LP-list",
+    "direction": "custom",
+    "header": "LP",
+    "packet": {
+      "entries": [
+        "1",
+        "Phoenix",
+        "2",
+        "Maya"
+      ]
+    },
+    "fanta": "LP#1#Phoenix#2#Maya#%",
+    "json": "{\"$header\":\"LP\",\"entries\":[\"1\",\"Phoenix\",\"2\",\"Maya\"]}"
+  },
+  {
+    "id": "JSN-pair",
+    "direction": "custom",
+    "header": "JSN",
+    "packet": {
+      "data": "{\"packet\": \"pair\", \"data\": {}}"
+    },
+    "fanta": "JSN#{\"packet\": \"pair\", \"data\": {}}#%",
+    "json": "{\"$header\":\"JSN\",\"data\":\"{\\\"packet\\\": \\\"pair\\\", \\\"data\\\": {}}\"}"
+  },
+  {
+    "id": "LIST_REASON",
+    "direction": "custom",
+    "header": "LIST_REASON",
+    "packet": {
+      "reason": 3,
+      "description": "You can't see anything"
+    },
+    "fanta": "LIST_REASON#3#You can't see anything#%",
+    "json": "{\"$header\":\"LIST_REASON\",\"reason\":3,\"description\":\"You can't see anything\"}"
+  },
+  {
+    "id": "ackMS",
+    "direction": "custom",
+    "header": "ackMS",
+    "packet": {},
+    "fanta": "ackMS#%",
+    "json": "{\"$header\":\"ackMS\"}"
+  },
+  {
+    "id": "joined_area",
+    "direction": "custom",
+    "header": "joined_area",
+    "packet": {},
+    "fanta": "joined_area#%",
+    "json": "{\"$header\":\"joined_area\"}"
+  },
+  {
+    "id": "client_version",
+    "direction": "custom",
+    "header": "client_version",
+    "packet": {
+      "parts": [
+        "1",
+        "8",
+        "1"
+      ]
+    },
+    "fanta": "client_version#1#8#1#%",
+    "json": "{\"$header\":\"client_version\",\"parts\":[\"1\",\"8\",\"1\"]}"
+  },
+  {
+    "id": "area_ambient",
+    "direction": "custom",
+    "header": "area_ambient",
+    "packet": {
+      "path": "../music/rain"
+    },
+    "fanta": "area_ambient#../music/rain#%",
+    "json": "{\"$header\":\"area_ambient\",\"path\":\"../music/rain\"}"
+  },
+  {
+    "id": "TST",
+    "direction": "custom",
+    "header": "TST",
+    "packet": {
+      "timer_id": 1,
+      "time": 5000
+    },
+    "fanta": "TST#1#5000#%",
+    "json": "{\"$header\":\"TST\",\"timer_id\":1,\"time\":5000}"
+  },
+  {
+    "id": "TSR",
+    "direction": "custom",
+    "header": "TSR",
+    "packet": {
+      "timer_id": 1,
+      "format": "hh:mm:ss.zzz"
+    },
+    "fanta": "TSR#1#hh:mm:ss.zzz#%",
+    "json": "{\"$header\":\"TSR\",\"timer_id\":1,\"format\":\"hh:mm:ss.zzz\"}"
+  },
+  {
+    "id": "TR",
+    "direction": "custom",
+    "header": "TR",
+    "packet": {
+      "timer_id": 1
+    },
+    "fanta": "TR#1#%",
+    "json": "{\"$header\":\"TR\",\"timer_id\":1}"
+  },
+  {
+    "id": "TP",
+    "direction": "custom",
+    "header": "TP",
+    "packet": {
+      "timer_id": 2
+    },
+    "fanta": "TP#2#%",
+    "json": "{\"$header\":\"TP\",\"timer_id\":2}"
+  },
+  {
+    "id": "TSS",
+    "direction": "custom",
+    "header": "TSS",
+    "packet": {
+      "timer_id": 1,
+      "step_length": -16
+    },
+    "fanta": "TSS#1#-16#%",
+    "json": "{\"$header\":\"TSS\",\"timer_id\":1,\"step_length\":-16}"
+  },
+  {
+    "id": "TSF",
+    "direction": "custom",
+    "header": "TSF",
+    "packet": {
+      "timer_id": 1,
+      "interval": 16
+    },
+    "fanta": "TSF#1#16#%",
+    "json": "{\"$header\":\"TSF\",\"timer_id\":1,\"interval\":16}"
+  },
+  {
+    "id": "TIN",
+    "direction": "custom",
+    "header": "TIN",
+    "packet": {
+      "timer_id": 1,
+      "interval": 16
+    },
+    "fanta": "TIN#1#16#%",
+    "json": "{\"$header\":\"TIN\",\"timer_id\":1,\"interval\":16}"
+  },
+  {
+    "id": "TF",
+    "direction": "custom",
+    "header": "TF",
+    "packet": {
+      "timer_id": 1,
+      "format": "hh:mm:ss.zzz",
+      "time": 5000
+    },
+    "fanta": "TF#1#hh:mm:ss.zzz#5000#%",
+    "json": "{\"$header\":\"TF\",\"timer_id\":1,\"format\":\"hh:mm:ss.zzz\",\"time\":5000}"
+  }
+]
