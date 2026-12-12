@@ -103,6 +103,41 @@ speaks JSON is switched over automatically on its first `{` frame.
 * **Wire conformance.** `tests/conformance/vectors.json` pins the golden FantaCode and JSON bytes of
   every packet the server can emit; `tests/test_wire_conformance.py` decodes them back and fails if a
   newly emitted header has no vector. Regenerate vectors only for an intentional protocol change:
+
+## Protocol library (aolib)
+
+The server speaks the AO2 wire through **aolib**, pinned in
+`requirements.txt` (`aolib==2.6.8`), and every custom packet the server
+sends is registered through aolib's packet registry — see
+[docs/custom_packets.md](docs/custom_packets.md).
+
+The C++ counterpart, **aolib-cpp**, ships in the same repository and can be
+used from CMake right now, two ways — both CI-verified:
+
+**Option A — point CMake straight at GitHub (zero setup):**
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(aolib
+    URL https://github.com/AO-Underground/aolib/archive/refs/tags/v2.6.8.tar.gz
+    SOURCE_SUBDIR cpp)
+FetchContent_MakeAvailable(aolib)
+target_link_libraries(your_app PRIVATE aolib-cpp)
+```
+
+**Option B — install it like a real CMake package:**
+
+```sh
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /wherever
+```
+
+```cmake
+find_package(aolib CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE aolib::aolib)
+```
+
   `python scripts/generate_wire_vectors.py`.
 * **Demo scripts** still pass positional packet slots (`MS#...#%`) because their authors write raw
   frames; `packets.from_positional` is the only surviving positional parser and is confined to that
