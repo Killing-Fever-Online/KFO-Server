@@ -194,21 +194,11 @@ class EvidenceList:
             name, desc, image, pos, can_hide_in, show_in_dark, can_take, editable))
         id = len(self.evidences)
         # Inform the CMs of evidence manupulation
-        client.area.send_owner_command(
-            "CT",
-            client.server.config["hostname"],
-            f"[{client.id}] {client.showname} added evidence {id}: {name} in area [{client.area.id}] {client.area.name}.",
-            "1",
-        )
+        client.area.send_owner_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} added evidence {id}: {name} in area [{client.area.id}] {client.area.name}.', "is_from_server": True})
         # send_owner_command does not tell CMs present in the area about evidence manipulation, so let's do that manually
         for c in client.area.owners:
             if c in client.area.clients:
-                c.send_command(
-                    "CT",
-                    client.server.config["hostname"],
-                    f"[{client.id}] {client.showname} added evidence {id}: {name} in this area.",
-                    "1",
-                )
+                c.send_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} added evidence {id}: {name} in this area.', "is_from_server": True})
         return True
 
     def evidence_swap(self, client, id1, id2):
@@ -231,21 +221,11 @@ class EvidenceList:
         )
 
         # Inform the CMs of evidence manupulation
-        client.area.send_owner_command(
-            "CT",
-            client.server.config["hostname"],
-            f"[{client.id}] {client.showname} swapped evidence {id1+1}: {self.evidences[id1].name} with {id2+1}: {self.evidences[id2].name} in area [{client.area.id}] {client.area.name}.",
-            "1",
-        )
+        client.area.send_owner_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} swapped evidence {id1 + 1}: {self.evidences[id1].name} with {id2 + 1}: {self.evidences[id2].name} in area [{client.area.id}] {client.area.name}.', "is_from_server": True})
         # send_owner_command does not tell CMs present in the area about evidence manipulation, so let's do that manually
         for c in client.area.owners:
             if c in client.area.clients:
-                c.send_command(
-                    "CT",
-                    client.server.config["hostname"],
-                    f"[{client.id}] {client.showname} swapped evidence {id1+1}: {self.evidences[id1].name} with {id2+1}: {self.evidences[id2].name} in this area.",
-                    "1",
-                )
+                c.send_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} swapped evidence {id1 + 1}: {self.evidences[id1].name} with {id2 + 1}: {self.evidences[id2].name} in this area.', "is_from_server": True})
 
     def evidence_insert(self, client, from_id, to_id):
         """
@@ -274,20 +254,10 @@ class EvidenceList:
 
         # Inform the CMs of evidence manipulation (same pattern as
         # evidence_swap: owners command, then CMs present in the area).
-        client.area.send_owner_command(
-            "CT",
-            client.server.config["hostname"],
-            f"[{client.id}] {client.showname} moved evidence {from_id+1}: {evi.name} to position {to_id+1} in area [{client.area.id}] {client.area.name}.",
-            "1",
-        )
+        client.area.send_owner_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} moved evidence {from_id + 1}: {evi.name} to position {to_id + 1} in area [{client.area.id}] {client.area.name}.', "is_from_server": True})
         for c in client.area.owners:
             if c in client.area.clients:
-                c.send_command(
-                    "CT",
-                    client.server.config["hostname"],
-                    f"[{client.id}] {client.showname} moved evidence {from_id+1}: {evi.name} to position {to_id+1} in this area.",
-                    "1",
-                )
+                c.send_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} moved evidence {from_id + 1}: {evi.name} to position {to_id + 1} in this area.', "is_from_server": True})
         return True
 
     def create_evi_list(self, client):
@@ -389,21 +359,11 @@ class EvidenceList:
             self.evidences.pop(id)
 
         # Inform the CMs of evidence manupulation
-        client.area.send_owner_command(
-            "CT",
-            client.server.config["hostname"],
-            f"[{client.id}] {client.showname} {word} evidence {id+1}: {evi.name} in area [{client.area.id}] {client.area.name}.",
-            "1",
-        )
+        client.area.send_owner_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} {word} evidence {id + 1}: {evi.name} in area [{client.area.id}] {client.area.name}.', "is_from_server": True})
         # send_owner_command does not tell CMs present in the area about evidence manipulation, so let's do that manually
         for c in client.area.owners:
             if c in client.area.clients:
-                c.send_command(
-                    "CT",
-                    client.server.config["hostname"],
-                    f"[{client.id}] {client.showname} {word} evidence {id+1}: {evi.name} in this area.",
-                    "1",
-                )
+                c.send_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} {word} evidence {id + 1}: {evi.name} in this area.', "is_from_server": True})
 
         c = evi.hiding_client
         if c is not None:
@@ -496,19 +456,9 @@ class EvidenceList:
 
         namechange = f"'{old_name}' to '{new_name}'" if new_name != old_name else f"'{old_name}'"
         # Inform the CMs of evidence manupulation
-        client.area.send_owner_command(
-            "CT",
-            client.server.config["hostname"],
-            f"[{client.id}] {client.showname} edited evidence {id+1}: {namechange} in area [{client.area.id}] {client.area.name}.",
-            "1",
-        )
+        client.area.send_owner_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} edited evidence {id + 1}: {namechange} in area [{client.area.id}] {client.area.name}.', "is_from_server": True})
         # send_owner_command does not tell CMs present in the area about evidence manipulation, so let's do that manually
         for c in client.area.owners:
             if c in client.area.clients:
-                c.send_command(
-                    "CT",
-                    client.server.config["hostname"],
-                    f"[{client.id}] {client.showname} edited evidence {id+1}: {namechange} in this area.",
-                    "1",
-                )
+                c.send_packet('CT', {"name": client.server.config['hostname'], "message": f'[{client.id}] {client.showname} edited evidence {id + 1}: {namechange} in this area.', "is_from_server": True})
         return True

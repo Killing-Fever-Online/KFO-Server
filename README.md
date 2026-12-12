@@ -81,6 +81,68 @@ To view the docs on your own computer, do these two things:
 
 That's it - you can read the site just like it would appear online. The rest is handled by the github workflow file.
 
+## Network layer (aolib)
+
+Every AO2 packet is encoded and decoded by [aolib](https://github.com/AttorneyOnline/aolib); the
+server has no hand-rolled packet framing left. Both wire forms are supported, and a client that
+speaks JSON is switched over automatically on its first `{` frame.
+
+* **Typed sends.** Build a packet dict and hand it to the client/area/server broadcast helpers:
+  `client.send_packet("HP", {"bar": "defense", "value": 5})`,
+  `area.send_packet(...)`, `area.send_owner_packet(...)`,
+  `area_manager.send_broadcast_packet(client, ...)`, `server.send_all_packet(..., pred=...)`.
+  IC and backgrounds go through `client.send_ms(packet, **extras)` and `client.send_bn(...)`.
+* **KFO packets.** Headers outside the AO2 spec (TT, MM, GM, TOD, CU, SD, LP, JSN, timers, ...)
+  are registered in `server/network/packets.py`. MS colours are unbound, as in 2.8+ clients: raw
+  indices pass through instead of being clamped to the theme palette.
+* **Fanta is spec-only.** Fanta frames use the official AO2 shapes and slots. KFO-only data (MS
+  `third_charid`/`video`, BN `overlay`/`mode`, PU update types 4 to 7, names-only SC, inline custom
+  objections) travels only in JSON, as `$extras` or widened fields. Inbound KFO Fanta from legacy
+  clients is still decoded and translated, so old clients keep working and can talk to JSON clients;
+  they just stop receiving KFO-only features.
+* **Wire conformance.** `tests/conformance/vectors.json` pins the golden FantaCode and JSON bytes of
+  every packet the server can emit; `tests/test_wire_conformance.py` decodes them back and fails if a
+  newly emitted header has no vector. Regenerate vectors only for an intentional protocol change:
+
+## Protocol library (aolib)
+
+The server speaks the AO2 wire through **aolib**, pinned in
+`requirements.txt` (`aolib==2.6.8`), and every custom packet the server
+sends is registered through aolib's packet registry — see
+[docs/custom_packets.md](docs/custom_packets.md).
+
+The C++ counterpart, **aolib-cpp**, ships in the same repository and can be
+used from CMake right now, two ways — both CI-verified:
+
+**Option A — point CMake straight at GitHub (zero setup):**
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(aolib
+    URL https://github.com/AO-Underground/aolib/archive/refs/tags/v2.6.8.tar.gz
+    SOURCE_SUBDIR cpp)
+FetchContent_MakeAvailable(aolib)
+target_link_libraries(your_app PRIVATE aolib-cpp)
+```
+
+**Option B — install it like a real CMake package:**
+
+```sh
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /wherever
+```
+
+```cmake
+find_package(aolib CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE aolib::aolib)
+```
+
+  `python scripts/generate_wire_vectors.py`.
+* **Demo scripts** still pass positional packet slots (`MS#...#%`) because their authors write raw
+  frames; `packets.from_positional` is the only surviving positional parser and is confined to that
+  path.
+
 ## Pro Tips
 
 * To keep the server running even if your login shell is closed, use a multiplexer, such as screen or tmux.

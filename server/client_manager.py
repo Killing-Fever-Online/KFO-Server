@@ -5,17 +5,22 @@ import time
 import math
 import os
 import hmac
+import logging
 import arrow
 from heapq import heappop, heappush
 
+import aolib
 
 from server import database
-from server.constants import TargetType, BroadcastType, encode_ao_packet, contains_URL, derelative
+from server.constants import TargetType, BroadcastType, contains_URL, derelative
 from server.exceptions import ClientError, AreaError, ServerError
 from server.constants import _SYSTEM_IPID
+from server.network import packets  # noqa: F401  registers KFO custom packets
 
 import oyaml as yaml  # ordered yaml
 import json
+
+logger = logging.getLogger("client")
 
 
 class ClientManager:
@@ -245,6 +250,122 @@ class ClientManager:
 
             self.is_remote_client = False
 
+            self.ao = aolib.client(
+                aolib.SessionConfig(
+                    send=self._write_wire,
+                    on_malformed_frame=self._ao_malformed_frame,
+                    on_unknown_header=self._ao_unknown_header,
+                    on_decode_error=self._ao_decode_error,
+                    on_unhandled=self._ao_unhandled,
+                    on_handler_error=self._ao_handler_error,
+                )
+            )
+
+        @property
+        def json_mode(self):
+            """Whether this client's aolib session speaks the JSON envelope."""
+            return self.ao.json_mode
+
+        def _write_wire(self, wire):
+            """Ship one aolib-encoded frame to the transport."""
+            if self.ao.json_mode and not wire.endswith("\n"):
+                wire += "\n"
+            self.send_raw_message(wire)
+
+        def _ao_malformed_frame(self, error, wire):
+            logger.debug("Malformed frame from %s: %s", self.ipid, error)
+
+        def _ao_unknown_header(self, header, wire):
+            logger.debug("Unknown header '%s' from %s", header, self.ipid)
+
+        def _ao_decode_error(self, header, error, wire):
+            logger.warning("Failed to decode %s from %s: %s", header, self.ipid, error)
+
+        def _ao_unhandled(self, header, packet):
+            logger.debug("No handler for '%s' from %s", header, self.ipid)
+
+        def _ao_handler_error(self, header, error, packet):
+            logger.exception("Unhandled exception processing '%s' from %s", header, self.ipid)
+            self.send_packet('KK', {"reason": str('An internal server error occurred. Please reconnect.')})
+            self.disconnect()
+
+        def send_ms(self, packet, **extras):
+            """Send MS; KFO's triplex/video slots travel as JSON extras only."""
+            packet = dict(packet)
+            if packet.get("side", "") == "":
+                last = self.area.last_ic_message if self.area else None
+                if last is not None:
+                    packet["side"] = last["side"]
+                elif self.area is not None and len(self.area.pos_lock) > 0:
+                    packet["side"] = self.area.pos_lock[0]
+            evidence = packet.get("evidence_id", 0)
+            for index, value in enumerate(self.evi_list):
+                if value == evidence:
+                    packet["evidence_id"] = index
+                    break
+            packet["text_color"] = packets.text_color(packet.get("text_color", 0))
+            self._notify_ic(packet)
+            merged = {**packets.MS_EXTRAS, **extras}
+            if self.ao.json_mode:
+                # The stock MS schema rejects KFO's "0" shout, unbound colours
+                # and custom positions, so encode against the widened schema.
+                packet["shout_modifier"] = packets.json_text(packet.get("shout_modifier", ""))
+                self._write_wire(
+                    aolib.wire.encode(packets.MS_TO_CLIENT, {**packet, "$extras": merged}, "json")
+                )
+                return
+            self._write_wire(aolib.wire.encode(packets.MS_TO_CLIENT, packet, "fanta"))
+
+        def _notify_ic(self, packet):
+            """Forward an outgoing IC message to monitor listeners (GM panel)."""
+            if not self._listeners or not self._monitors_self_intercept:
+                return
+            area = self.area
+            cid = packet.get("char_id", -1)
+            char_name = ""
+            client_id = -1
+            if area:
+                for c in area.clients:
+                    if c.char_id == cid:
+                        client_id = c.id
+                        char_name = getattr(c, "char_name", "")
+                        break
+                if not char_name:
+                    try:
+                        char_name = area.area_manager.char_list[cid]
+                    except (IndexError, KeyError, TypeError, AttributeError):
+                        pass
+            entry = {
+                "type": "ic",
+                "area_id": area.id if area else -1,
+                "area_name": area.name if area else "?",
+                "hub_id": area.area_manager.id if area and area.area_manager else -1,
+                "hub_name": area.area_manager.name if area and area.area_manager else "?",
+                "client_id": client_id,
+                "char_name": char_name,
+                "showname": packet.get("showname", ""),
+                "text": packet.get("message", ""),
+                "color": packet.get("text_color", 0),
+                "ts": time.time(),
+            }
+            for cb in list(self._listeners):
+                try:
+                    cb(entry)
+                except Exception:
+                    pass
+
+        def send_bn(self, background, position="", overlay="", mode=1):
+            """Send BN; KFO's overlay/mode travel as JSON extras only."""
+            packet = {"background": background, "position": position}
+            if self.ao.json_mode:
+                self._write_wire(aolib.wire.encode(
+                    aolib.wire.s2c_schemas["BN"],
+                    {**packet, "$extras": {"overlay": overlay, "mode": mode}},
+                    "json",
+                ))
+                return
+            self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["BN"], packet, "fanta"))
+
         def send_raw_message(self, msg):
             """
             Send a raw packet over TCP.
@@ -261,201 +382,92 @@ class ClientManager:
             """Unregister a monitor callback."""
             self._listeners = [cb for cb in self._listeners if cb is not callback]
 
-        def _notify_monitors(self, command, args):
-            """Forward an OOC (CT) or IC (MS) packet this client receives to listeners."""
+        def _notify_monitors(self, header, packet):
+            """Forward an OOC (CT) packet this client receives to listeners."""
             if not self._listeners or not self._monitors_self_intercept:
                 return
-            area = self.area
-            if command == "CT" and len(args) >= 2:
-                entry = {
-                    "type": "ooc",
-                    "area_id": area.id if area else -1,
-                    "area_name": area.name if area else "?",
-                    "hub_id": area.area_manager.id if area and area.area_manager else -1,
-                    "hub_name": area.area_manager.name if area and area.area_manager else "?",
-                    "name": str(args[0]).replace("<dollar>", "$"),
-                    "msg": str(args[1]) if len(args) > 1 else "",
-                    "ts": time.time(),
-                }
-            elif command == "MS" and len(args) >= 16:
-                cid = args[8] if len(args) > 8 else -1
-                char_name = ""
-                client_id = -1
-                if area:
-                    for c in area.clients:
-                        if c.char_id == cid:
-                            client_id = c.id
-                            char_name = getattr(c, "char_name", "")
-                            break
-                    if not char_name:
-                        try:
-                            char_name = area.area_manager.char_list[cid]
-                        except (IndexError, KeyError, TypeError, AttributeError):
-                            pass
-                entry = {
-                    "type": "ic",
-                    "area_id": area.id if area else -1,
-                    "area_name": area.name if area else "?",
-                    "hub_id": area.area_manager.id if area and area.area_manager else -1,
-                    "hub_name": area.area_manager.name if area and area.area_manager else "?",
-                    "client_id": client_id,
-                    "char_name": char_name,
-                    "showname": str(args[15]) if len(args) > 15 else "",
-                    "text": str(args[4]) if len(args) > 4 else "",
-                    "color": args[14] if len(args) > 14 else 0,
-                    "ts": time.time(),
-                }
-            else:
+            if header != "CT":
                 return
+            area = self.area
+            entry = {
+                "type": "ooc",
+                "area_id": area.id if area else -1,
+                "area_name": area.name if area else "?",
+                "hub_id": area.area_manager.id if area and area.area_manager else -1,
+                "hub_name": area.area_manager.name if area and area.area_manager else "?",
+                "name": str(packet.get("name", "")).replace("<dollar>", "$"),
+                "msg": str(packet.get("message", "")),
+                "ts": time.time(),
+            }
             for cb in list(self._listeners):
                 try:
                     cb(entry)
                 except Exception:
                     pass
 
-        def send_command(self, command, *args):
+        def send_packet(self, header, packet, extras=None):
             """
-            Compose and send an AO-compatible message, with arguments
-            delimited by `#` and ending with `#%`.
-            :param command: command name
-            :param *args: list of arguments
+            Emit one typed packet through aolib, applying KFO packet variants.
+            :param header: packet header
+            :param packet: decoded-style packet dict (typed, aolib fields)
+            :param extras: KFO extension slots for headers the spec can't model
             """
-            self._notify_monitors(command, args)
-            if args:
-                # Music packet
-                if command == "MC":
-                    channel = int(args[4])
-                    # If this MC packet is using multilayer audio and the client doesn't support it
-                    # ...or we got an invalid channel
-                    if channel < 0 or (channel > 0 and not self.has_multilayer_audio):
-                        # Ignore the packet, don't send the music
-                        return
-                    if channel in [0, 1]:
-                        self.playing_audio[channel] = args[0]
-                # IC Message packet
-                if command == "MS":
-                    # The pos is blank, we're using last pos.
-                    if args[5] == "":
-                        lst = list(args)
-                        if self.area.last_ic_message is not None:
-                            # Set the pos to last message's pos
-                            lst[5] = self.area.last_ic_message[5]
-                        else:
-                            # Set the pos to the 0th pos-lock
-                            if len(self.area.pos_lock) > 0:
-                                lst[5] = self.area.pos_lock[0]
-                        args = tuple(lst)
-                    for evi_num in range(len(self.evi_list)):
-                        if self.evi_list[evi_num] == args[11]:
-                            lst = list(args)
-                            lst[11] = evi_num
-                            args = tuple(lst)
-                            break
-                    # If we have someone using the DRO Client
-                    if self.software == "DRO":
-                        anim = args[3]
-                        hide_char = 0
-                        # We are blankposting.
-                        if self.blankpost or derelative(anim) == "misc/blank":
-                            hide_char = 1
-                        # We're narrating, or we're hidden in some evidence.
-                        if anim == "" or self.narrator or self.hidden_in is not None:
-                            hide_char = 1
+            packet = dict(packet)
+            if header == "MC":
+                # Multilayer audio: don't play ambience for clients that can't hear it.
+                if packet.get("channel") == "ambience" and not self.has_multilayer_audio:
+                    return
+                channel = 1 if packet.get("channel") == "ambience" else 0
+                self.playing_audio[channel] = packet.get("name", "")
+            self._notify_monitors(header, packet)
+            self._send_packet(header, packet, extras or {})
 
-                        # On KFO, self_offset can be set even without a pairing partner
-                        charid_pair = "-1"
-                        if len(args) > 16 and args[16]:
-                            charid_pair = str(args[16])
-                        self_offset_x = 0
-                        self_offset_y = 0
-                        if len(args) > 19 and args[19]:
-                            offset = str(args[19]).replace('<and>', '&').split('&')
-                            self_offset_x = offset[0]
-                            if len(offset) > 1:
-                                self_offset_y = offset[1]
-                        offset_pair_x = 0
-                        offset_pair_y = 0
-                        if len(args) > 20 and args[20]:
-                            offset = str(args[20]).replace('<and>', '&').split('&')
-                            offset_pair_x = offset[0]
-                            if len(offset) > 1:
-                                offset_pair_y = offset[1]
-
-                        self_offset_x_dro = 500
-                        if self_offset_x:
-                            self_offset_x_dro = int((float(self_offset_x) / 100) * 960 + 480) # offset_pair
-                        # self_offset_y_dro = 0
-                        # if self_offset_y:
-                        #     self_offset_y_dro = int((float(self_offset_y) / 100) * 960 + 480) # offset_pair
-                        # Pair data detected!
-                        if (charid_pair and charid_pair != "-1") or (self_offset_x and self_offset_x != "0"):
-                            pair_jsn_packet = {}
-                            pair_jsn_packet['packet'] = 'pair_data'
-                            pair_jsn_packet['data'] = {}
-                            other_emote = ""
-                            other_folder = ""
-                            other_flip = False
-                            if len(args) > 17:
-                                other_folder = args[17]
-                            if len(args) > 18:
-                                other_emote = args[18]
-                            if len(args) > 21:
-                                other_flip = bool(int(args[21]))
-                            pair_jsn_packet['data']['character'] = other_folder
-                            pair_jsn_packet['data']['last_sprite'] = other_emote
-                            pair_jsn_packet['data']['flipped'] = other_flip
-                            
-                            # no y offset is supported and on DRO Client, the pairing offsets are measured in pixels rather than percentage
-                            offset_pair_x_dro = 500
-                            if offset_pair_x:
-                                offset_pair_x_dro = int((float(offset_pair_x) / 100) * 960 + 480) # other_offset
-                            pair_jsn_packet['data']['self_offset'] = self_offset_x_dro
-                            pair_jsn_packet['data']['offset_pair'] = offset_pair_x_dro
-                            
-                            # Send the result!
-                            json_data = json.dumps(pair_jsn_packet)
-                            self.send_command('JSN', json_data)
-                        # No pair :(
-                        else:
-                            pair_jsn_packet = {}
-                            pair_jsn_packet['packet'] = 'pair'
-                            pair_jsn_packet['data'] = {}
-                            pair_jsn_packet['data']['pair_left'] = -1
-                            pair_jsn_packet['data']['pair_right'] = -1
-                            pair_jsn_packet['data']['offset_left'] = 0
-                            pair_jsn_packet['data']['offset_right'] = 0
-                            json_data = json.dumps(pair_jsn_packet)
-                            self.send_command('JSN', json_data)
-                        # Now, modify the packet
-                        lst = list(args)
-                        # make sure to pad the list out
-                        for n in range(len(args), 22):
-                            # append with 0s we're gonna replace anyway
-                            lst.append(0)
-                        lst[16] = ""  # No video support :(
-                        lst[17] = hide_char # hide character if we're blankposting or narrating
-                        lst[18] = -1  # would be target id, but we dunno who
-                        lst[19] = self_offset_x_dro  # offset_h
-                        lst[20] = 0  # offset_v
-                        lst[21] = 1000  # offset_s
-                        args = tuple(lst)
-                        # Packet modified!
-            command, *args = encode_ao_packet([command] + list(args))
-            message = f"{command}#"
-            for arg in args:
-                # Evidence packet uses tuples to construct its evidence entries
-                if type(arg) is tuple:
-                    # AO2 evidence packet uses & to separate pieces of evidence
-                    arg = "&".join(arg)
-                message += f"{arg}#"
-            self.send_raw_message(message + "%")
+        def _send_packet(self, header, packet, extras=None):
+            """Emit one typed packet through aolib. KFO-only fields are JSON-only."""
+            extras = extras or {}
+            packet = dict(packet)
+            if header == "MS":
+                self.send_ms(packet, **extras)
+                return
+            if header == "BN":
+                self.send_bn(
+                    packet.get("background", ""), packet.get("position", ""),
+                    extras.get("overlay", ""), extras.get("mode", 1),
+                )
+                return
+            if header in packets.CUSTOM_HEADERS:
+                self.ao.send_custom(header, packet)
+                return
+            mode = "json" if self.ao.json_mode else "fanta"
+            channel_raw = packet.pop("channel_raw", None)
+            if header == "PU":
+                if mode == "json":
+                    self._write_wire(aolib.wire.encode(packets.PU_TO_CLIENT, packet, "json"))
+                    return
+                mapped = packets.pu_fanta(packet)
+                if mapped is None:
+                    logger.debug(
+                        "PU type %r is JSON-only; skipped for Fanta client %s",
+                        packet.get("type"), self.ipid,
+                    )
+                    return
+                self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas["PU"], mapped, "fanta"))
+                return
+            if header == "SC":
+                schema = packets.SC_TO_CLIENT if mode == "json" else aolib.wire.s2c_schemas["SC"]
+                self._write_wire(aolib.wire.encode(schema, packet, mode))
+                return
+            if header == "MC" and mode == "json" and channel_raw is not None:
+                # KFO plays /sfx on channel 3; JSON keeps the raw channel.
+                packet = {**packet, "$extras": {"channel_raw": channel_raw}}
+            self._write_wire(aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, mode))
 
         def send_ooc(self, msg):
             """
             Send an out-of-character message to the client.
             :param msg: message to send
             """
-            self.send_command("CT", self.server.config["hostname"], msg, "1")
+            self.send_packet('CT', {"name": self.server.config['hostname'], "message": msg, "is_from_server": True})
 
         def send_motd(self):
             """Send the message of the day to the client."""
@@ -469,7 +481,7 @@ class ClientManager:
             ``call_notice``). Used for the per-area popup, which is shown to
             players the moment they enter an area. Wire format: ``BB#<msg>#%``.
             """
-            self.send_command("BB", msg)
+            self.send_packet('BB', {"message": str(msg)})
 
         def send_hub_info(self):
             """Send the hub info to the client."""
@@ -499,22 +511,22 @@ class ClientManager:
                 self.send_timer_set_step_length(timer_id, -timer.interval)
                 self.send_timer_set_firing_interval(timer_id, timer.interval)
                 # set time
-                self.send_command("TST", timer_id, new_time)
+                self.send_packet('TST', {"timer_id": int(timer_id), "time": int(new_time)})
                 # as of 1.8.1, set timer format
-                self.send_command("TSR", timer_id, timer.format)
+                self.send_packet('TSR', {"timer_id": int(timer_id), "format": str(timer.format)})
                 if start:
-                    self.send_command("TR", timer_id) # resume
+                    self.send_packet('TR', {"timer_id": int(timer_id)}) # resume
                 else:
-                    self.send_command("TP", timer_id) # pause
+                    self.send_packet('TP', {"timer_id": int(timer_id)}) # pause
             else:
                 if new_time == None:
-                    self.send_command("TI", timer_id, 1, 0) # Stop timer
-                    self.send_command("TI", timer_id, 3, 0) # Hide timer
+                    self.send_packet('TI', {"timer_id": int(timer_id), "command": packets.TIMER_COMMANDS[int(1)], "time": int(0)}) # Stop timer
+                    self.send_packet('TI', {"timer_id": int(timer_id), "command": packets.TIMER_COMMANDS[int(3)], "time": int(0)}) # Hide timer
                 else:
-                    self.send_command("TI", timer_id, 2, new_time) # Show timer
-                    self.send_command("TI", timer_id, int(not start), new_time) # Set timer with value and start
-                    self.send_command("TF", timer_id, timer.format, new_time)
-                    self.send_command("TIN", timer_id, timer.interval)
+                    self.send_packet('TI', {"timer_id": int(timer_id), "command": packets.TIMER_COMMANDS[int(2)], "time": int(new_time)}) # Show timer
+                    self.send_packet('TI', {"timer_id": int(timer_id), "command": packets.TIMER_COMMANDS[int(int(not start))], "time": int(new_time)}) # Set timer with value and start
+                    self.send_packet('TF', {"timer_id": int(timer_id), "format": str(timer.format), "time": int(new_time)})
+                    self.send_packet('TIN', {"timer_id": int(timer_id), "interval": int(timer.interval)})
 
         def send_timer_set_interval(self, timer_id, timer):
             if timer.started:
@@ -529,15 +541,15 @@ class ClientManager:
 
         def send_timer_set_step_length(self, timer_id=None, new_step_length=None):
             if self.software == "DRO":
-                self.send_command("TSS", timer_id, new_step_length) # set step
+                self.send_packet('TSS', {"timer_id": int(timer_id), "step_length": int(new_step_length)}) # set step
             else:
                 pass # no ao equivalent
 
         def send_timer_set_firing_interval(self, timer_id=None, new_firing_interval=None):
             if self.software == "DRO":
-                self.send_command("TSF", timer_id, new_firing_interval) #set firing
+                self.send_packet('TSF', {"timer_id": int(timer_id), "interval": int(new_firing_interval)}) #set firing
             else:
-                self.send_command("TIN", timer_id, new_firing_interval)
+                self.send_packet('TIN', {"timer_id": int(timer_id), "interval": int(new_firing_interval)})
 
         def is_valid_name(self, name):
             """
@@ -657,18 +669,16 @@ class ClientManager:
             # Re-select our character so the client returns to the courtroom
             # view and refreshes its UI for the restored character. (PV, not
             # char_select(), because we must not reset char_id here.)
-            self.send_command("PV", self.id, "CID", self.char_id)
+            self.send_packet('PV', {"player_id": int(self.id), "char_id": int(self.char_id)})
 
             area.update_judge_buttons(self)
             # Def/Pro HP bars
-            self.send_command("HP", 1, area.hp_def)
-            self.send_command("HP", 2, area.hp_pro)
+            self.send_packet('HP', {"bar": "defense" if int(1) == 1 else "prosecution", "value": int(area.hp_def)})
+            self.send_packet('HP', {"bar": "defense" if int(2) == 1 else "prosecution", "value": int(area.hp_pro)})
             # Background / pos / overlay (immediate mode)
-            self.send_command(
-                "BN", self.view_background(), self.pos, area.overlay, 1
-            )
+            self.send_bn(self.view_background(), self.pos, area.overlay, 1)
             if len(area.pos_lock) > 0:
-                self.send_command("SD", "*".join(area.pos_lock))
+                self.send_packet('SD', {"positions": packets.positions('*'.join(area.pos_lock))})
             # Evidence and inventory
             self.update_evidence_list()
             # Timers
@@ -679,10 +689,7 @@ class ClientManager:
             # client is already set to.
             area.play_client_ambience(self)
             if area.music_autoplay and area.music != self.playing_audio[0]:
-                self.send_command(
-                    "MC", area.music, -1, "", area.music_looping, 0,
-                    area.music_effects,
-                )
+                self.send_packet('MC', {"name": area.music, "char_id": int(-1), "showname": '', "looping": bool(area.music_looping), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(area.music_effects)})
             # Subtheme + player list + area description
             area.area_manager.update_subtheme(self)
             if not self.hidden and not self.sneaking:
@@ -735,21 +742,11 @@ class ClientManager:
             )
             old_area.invite_list.discard(self.id)
             # Inform the CMs of the auto kick
-            self.area.send_owner_command(
-                "CT",
-                self.server.config["hostname"],
-                f"Kicked [{self.id}] {self.showname} from [{old_area.id}] {old_area.name} to [{target_area.id}] {target_area.name}.",
-                "1",
-            )
+            self.area.send_owner_packet('CT', {"name": self.server.config['hostname'], "message": f'Kicked [{self.id}] {self.showname} from [{old_area.id}] {old_area.name} to [{target_area.id}] {target_area.name}.', "is_from_server": True})
             # send_owner_command does not broadcast to CMs present in the area, so let's do that manually
             for c in self.area.owners:
                 if c in self.area.clients:
-                    c.send_command(
-                        "CT",
-                        self.server.config["hostname"],
-                        f"Kicked [{self.id}] {self.showname} from [{old_area.id}] {old_area.name} to [{target_area.id}] {target_area.name}.",
-                        "1",
-                    )
+                    c.send_packet('CT', {"name": self.server.config['hostname'], "message": f'Kicked [{self.id}] {self.showname} from [{old_area.id}] {old_area.name} to [{target_area.id}] {target_area.name}.', "is_from_server": True})
 
         def change_character(self, char_id, force=False):
             """
@@ -796,7 +793,7 @@ class ClientManager:
             if self.area.can_switch_pos:
                 # Reset the pos to character default
                 self.pos = ""
-            self.send_command("PV", self.id, "CID", self.char_id)
+            self.send_packet('PV', {"player_id": int(self.id), "char_id": int(self.char_id)})
             # Commented out due to potentially causing clientside lag...
             # self.area.send_command('CharsCheck',
             #                        *self.get_available_char_list())
@@ -811,21 +808,11 @@ class ClientManager:
                 message={"from": old_char, "to": new_char},
             )
             # Inform the CMs of character change
-            self.area.send_owner_command(
-                "CT",
-                self.server.config["hostname"],
-                f"[{self.id}] {self.showname} changed character from {old_char} to {new_char}.",
-                "1",
-            )
+            self.area.send_owner_packet('CT', {"name": self.server.config['hostname'], "message": f'[{self.id}] {self.showname} changed character from {old_char} to {new_char}.', "is_from_server": True})
             # send_owner_command does not broadcast to CMs present in the area, so let's do that manually
             for c in self.area.owners:
                 if c in self.area.clients:
-                    c.send_command(
-                        "CT",
-                        self.server.config["hostname"],
-                        f"[{self.id}] {self.showname} changed character from {old_char} to {new_char}.",
-                        "1",
-                    )
+                    c.send_packet('CT', {"name": self.server.config['hostname'], "message": f'[{self.id}] {self.showname} changed character from {old_char} to {new_char}.', "is_from_server": True})
 
             if self.first_joined:
                 self.first_joined = False
@@ -955,15 +942,7 @@ class ClientManager:
                     a_list = ", ".join([str(c.id) for c in self.broadcast_list])
                     self.send_ooc(f"Broadcasting to players {a_list}")
                     for c in self.broadcast_list:
-                        c.send_command(
-                            "MC",
-                            name,
-                            self.char_id,
-                            showname,
-                            1 if loop else 0,
-                            0,
-                            effects,
-                        )
+                        c.send_packet('MC', {"name": name, "char_id": int(self.char_id), "showname": showname, "looping": bool(1 if loop else 0), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(effects)})
                     database.log_area("music", self, self.area, message=name)
                     return
 
@@ -1340,7 +1319,7 @@ class ClientManager:
             self.local_music_list = music
             song_list = self.server.build_music_list(song_list)
             # KEEP THE ASTERISK
-            self.send_command("FM", *song_list)
+            self.send_packet('FM', {"music_list": packets.music_list([*song_list])})
 
         def reload_area_list(self, areas=[]):
             """
@@ -1369,7 +1348,7 @@ class ClientManager:
             if self.viewing_hub_list:
                 return
             # KEEP THE ASTERISK
-            self.send_command("FA", *area_list)
+            self.send_packet('FA', {"areas": [*area_list]})
 
         def set_area(self, area, target_pos=""):
             """
@@ -1444,32 +1423,23 @@ class ClientManager:
                 hub.count = count
             for c in self.server.client_manager.clients:
                 if c.viewing_hub_list:
-                    c.send_command(
-                        "FA",
-                        *[
-                            "🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______",
-                            *[
-                                f"[{hub.id}] {hub.name} (users: {hub.count})"
-                                for hub in self.server.hub_manager.hubs
-                            ],
-                        ],
-                    )
+                    c.send_packet('FA', {"areas": [*['🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______', *[f'[{hub.id}] {hub.name} (users: {hub.count})' for hub in self.server.hub_manager.hubs]]]})
 
             # Update everyone's available characters list
             # Commented out due to potentially causing clientside lag...
             # self.area.send_command('CharsCheck',
             #                        *self.get_available_char_list())
             # Get defense HP bar
-            self.send_command("HP", 1, self.area.hp_def)
+            self.send_packet('HP', {"bar": "defense" if int(1) == 1 else "prosecution", "value": int(self.area.hp_def)})
             # Get prosecution HP bar
-            self.send_command("HP", 2, self.area.hp_pro)
+            self.send_packet('HP', {"bar": "defense" if int(2) == 1 else "prosecution", "value": int(self.area.hp_pro)})
 
             # Send the background information
-            self.send_command("BN", self.view_background(), self.pos, self.area.overlay, 1)
+            self.send_bn(self.view_background(), self.pos, self.area.overlay, 1)
 
             if len(self.area.pos_lock) > 0:
                 # set that juicy pos dropdown
-                self.send_command("SD", "*".join(self.area.pos_lock))
+                self.send_packet('SD', {"positions": packets.positions('*'.join(self.area.pos_lock))})
             # Send the evidence information
             self.update_evidence_list()
             # Update our judge buttons
@@ -1493,7 +1463,7 @@ class ClientManager:
             
             # DRO Client exclusive
             self.area.broadcast_area_desc_to_target(self)
-            self.send_command("joined_area")
+            self.send_packet('joined_area', {})
 
             # We failed to enter the same area as whoever we've been following, break the follow
             if self.following is not None and not (self.following in self.area.clients):
@@ -1708,12 +1678,7 @@ class ClientManager:
                         old_area.broadcast_ooc(
                             f"[{self.id}] {self.showname} leaves to Hub [{self.area.area_manager.id}] {self.area.area_manager.name}.",
                         )
-                        old_area.send_owner_command(
-                            "CT",
-                            self.server.config["hostname"],
-                            f"[{self.id}] {self.showname} leaves to Hub [{self.area.area_manager.id}] {self.area.area_manager.name}",
-                            "1",
-                        )
+                        old_area.send_owner_packet('CT', {"name": self.server.config['hostname'], "message": f'[{self.id}] {self.showname} leaves to Hub [{self.area.area_manager.id}] {self.area.area_manager.name}', "is_from_server": True})
 
                 desc = "."
                 if self.desc != "":
@@ -1742,12 +1707,7 @@ class ClientManager:
                     self.area.broadcast_ooc(
                         f"[{self.id}] {self.showname} enters from Hub [{old_area.area_manager.id}] {old_area.area_manager.name}{desc}",
                     )
-                    self.area.send_owner_command(
-                        "CT",
-                        self.server.config["hostname"],
-                        f"[{self.id}] {self.showname} enters from Hub [{old_area.area_manager.id}] {old_area.area_manager.name}",
-                        "1",
-                    )
+                    self.area.send_owner_packet('CT', {"name": self.server.config['hostname'], "message": f'[{self.id}] {self.showname} enters from Hub [{old_area.area_manager.id}] {old_area.area_manager.name}', "is_from_server": True})
             else:
                 if self.sneaking:
                     reason = " (sneaking)"
@@ -1779,12 +1739,7 @@ class ClientManager:
                         )
 
             if old_area.area_manager == self.area.area_manager:
-                self.area.send_owner_command(
-                    "CT",
-                    self.server.config["hostname"],
-                    f"[{self.id}] {self.showname} moves from [{old_area.id}] {old_area.name} to [{self.area.id}] {self.area.name}.{reason}",
-                    "1",
-                )
+                self.area.send_owner_packet('CT', {"name": self.server.config['hostname'], "message": f'[{self.id}] {self.showname} moves from [{old_area.id}] {old_area.name} to [{self.area.id}] {self.area.name}.{reason}', "is_from_server": True})
 
             if self.area.cannot_ic_interact(self):
                 self.send_ooc(
@@ -1806,32 +1761,32 @@ class ClientManager:
         def remove_server_link(self, name):
             """Removes an server link on this client."""
             #                     server, delete, name
-            self.send_command("CU", "0", "0", name)
+            self.send_packet('CU', {"authority": int('0'), "action": int('0'), "char_name": str(name), "link": str('')})
 
         def add_server_link(self, name, url):
             """Adds an server link on this client."""
             #                     server, add, name, url
-            self.send_command("CU", "0", "1", name, url)
+            self.send_packet('CU', {"authority": int('0'), "action": int('1'), "char_name": str(name), "link": str(url)})
 
         def clear_server_links(self):
             """Clear all server links of this client."""
             #                      server, clear
-            self.send_command("CU", "0", "2")
+            self.send_packet('CU', {"authority": int('0'), "action": int('2'), "char_name": str(''), "link": str('')})
 
         def remove_user_link(self, char_name):
             """Removes an user link on this client."""
             #                      client, delete, char_name
-            self.send_command("CU", "1", "0", char_name)
+            self.send_packet('CU', {"authority": int('1'), "action": int('0'), "char_name": str(char_name), "link": str('')})
 
         def add_user_link(self, char_name, char_url):
             """Adds an user link on this client."""
             #                      client, add, char_name, char_url
-            self.send_command("CU", "1", "1", char_name, char_url)
+            self.send_packet('CU', {"authority": int('1'), "action": int('1'), "char_name": str(char_name), "link": str(char_url)})
 
         def clear_user_links(self):
             """Clear all user links of this client."""
             #                      client, clear
-            self.send_command("CU", "1", "2")
+            self.send_packet('CU', {"authority": int('1'), "action": int('2'), "char_name": str(''), "link": str('')})
 
         def get_new_area_user_links(self):
             """"
@@ -2253,16 +2208,16 @@ class ClientManager:
             selection screen, even if the client has already joined.
             """
             self.char_id = -1
-            self.send_command("CharsCheck", *self.get_available_char_list())
-            self.send_command("DONE")
+            self.send_packet('CharsCheck', {"taken": packets.chars_check([*self.get_available_char_list()])})
+            self.send_packet('DONE', {})
 
-            self.send_command("HP", 1, self.area.hp_def)
-            self.send_command("HP", 2, self.area.hp_pro)
-            self.send_command("BN", self.view_background(), self.pos, self.area.overlay, 1)
+            self.send_packet('HP', {"bar": "defense" if int(1) == 1 else "prosecution", "value": int(self.area.hp_def)})
+            self.send_packet('HP', {"bar": "defense" if int(2) == 1 else "prosecution", "value": int(self.area.hp_pro)})
+            self.send_bn(self.view_background(), self.pos, self.area.overlay, 1)
             self.update_evidence_list()
-            self.send_command("MM", 1)
+            self.send_packet('MM', {"mode": int(1)})
             if self.area.music_autoplay:
-                self.send_command("MC", self.area.music, -1, "", self.area.music_looping, 0, self.area.music_effects)
+                self.send_packet('MC', {"name": self.area.music, "char_id": int(-1), "showname": '', "looping": bool(self.area.music_looping), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(self.area.music_effects)})
 
             self.area.area_manager.update_subtheme(self)
             self.area.area_manager.send_arup_players([self])
@@ -2583,10 +2538,7 @@ class ClientManager:
             # Push the background this client should see (darkness while
             # blinded, the area's real background otherwise; if the area is
             # itself dark, its darkness background is shown either way).
-            self.send_command(
-                "BN", self.view_background(), self.pos,
-                self.area.overlay, 1,
-            )
+            self.send_bn(self.view_background(), self.pos, self.area.overlay, 1)
             self.send_ooc(
                 f"You are {msg} blinded: you cannot see the area around you."
             )
@@ -2711,7 +2663,7 @@ class ClientManager:
             self.pos = pos
             self.send_ooc(f"Position set to {pos}.")
             # Send a "Set Position" packet
-            self.send_command("SP", self.pos)
+            self.send_packet('SP', {"side": str(self.pos)})
             # Send evidence list
             self.update_evidence_list()
             self.server.player_state_observer.notify_changed(self)
@@ -2812,7 +2764,7 @@ class ClientManager:
                 evi_list.insert(0, ("Inventory", "Delete this piece of evidence to swap to 🌐Area Evidence!\n\nYou can 'present' things in your inventory to drop it into the Area Evidence.\n\n⚠️Deleting evidence in your Inventory will permanently get rid of it!", "INV.\n🎒"))
             else:
                 evi_list.insert(0, ("Area", "Delete this piece of evidence to swap to 🎒Inventory Evidence!\n\nIf you want to take things in the area into your evidence, you need to press 'Delete' for that evidence as well.", "AREA\n🌐"))
-            self.send_command("LE", *evi_list)
+            self.send_packet('LE', {"evidence": packets.evidence_list([*evi_list])})
 
     def __init__(self, server):
         self.clients = set()
@@ -2873,7 +2825,9 @@ class ClientManager:
         try:
             user_id = heappop(self.cur_id)
         except IndexError:
-            transport.write(b"BD#This server is full.#%")
+            transport.write(
+                aolib.wire.encode(aolib.wire.s2c_schemas["BD"], {"reason": "This server is full."}, "fanta").encode("utf-8")
+            )
             raise ClientError
 
         peername = transport.get_extra_info("peername")[0]
@@ -2949,16 +2903,7 @@ class ClientManager:
             hub.count = count
         for c in self.server.client_manager.clients:
             if c.viewing_hub_list:
-                c.send_command(
-                    "FA",
-                    *[
-                        "🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______",
-                        *[
-                            f"[{hub.id}] {hub.name} (users: {hub.count})"
-                            for hub in self.server.hub_manager.hubs
-                        ],
-                    ],
-                )
+                c.send_packet('FA', {"areas": [*['🌐 Hubs 🌐\n Double-Click me to see Areas\n  _______', *[f'[{hub.id}] {hub.name} (users: {hub.count})' for hub in self.server.hub_manager.hubs]]]})
 
     def get_targets(self, client, key, value, local=False, single=False, all_hub=False):
         """

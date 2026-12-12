@@ -29,3 +29,5 @@ jobs:
       run: pip install -r requirements-dev.txt
     - name: Lint
       run: ruff check --output-format=github .
+    - name: Test
+      run: pytest -q

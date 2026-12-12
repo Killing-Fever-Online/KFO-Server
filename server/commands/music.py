@@ -4,6 +4,7 @@ import os
 import yaml
 
 from server import database
+from server.network import packets
 from server.constants import TargetType, derelative, contains_URL
 from server.exceptions import ClientError, ServerError, ArgumentError, AreaError
 
@@ -63,15 +64,7 @@ def ooc_cmd_getmusic(client):
     """
     if client.area.music == "":
         raise ClientError("There is no music currently playing.")
-    client.send_command(
-        "MC",
-        client.area.music,
-        -1,
-        "",
-        client.area.music_looping,
-        0,
-        client.area.music_effects,
-    )
+    client.send_packet('MC', {"name": client.area.music, "char_id": int(-1), "showname": '', "looping": bool(client.area.music_looping), "channel": "ambience" if int(0) > 0 else "music", "effects": packets.music_effects(client.area.music_effects)})
     client.send_ooc(f"Playing track '{client.area.music}'.")
 
 

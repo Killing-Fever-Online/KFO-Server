@@ -1,9 +1,10 @@
+from aolib import escape_fanta
+
 from server.constants import (
     censor,
     contains_URL,
     derelative,
     dezalgo,
-    encode_ao_packet,
     remove_URL,
 )
 
@@ -33,16 +34,8 @@ def test_censor_whole_word_replacement():
     assert "###" in censored
 
 
-def test_encode_ao_packet_replaces_specials():
-    params = [
-        ("#", "%", "$", "&"),
-        "plain",
-    ]
-    encoded = encode_ao_packet(params)
-    # tuple should be preserved with replacements
-    t = encoded[0]
-    assert t == ("<num>", "<percent>", "<dollar>", "<and>")
-    assert encoded[1] == "plain"
+def test_fanta_escaping_replaces_specials():
+    assert escape_fanta("#%$&") == "<num><percent><dollar><and>"
 
 
 def test_derelative_removes_parent_traversal():

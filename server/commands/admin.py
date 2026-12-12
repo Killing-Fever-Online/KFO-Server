@@ -120,7 +120,7 @@ def ooc_cmd_kick(client, target, reason):
             database.log_misc("kick", client, target=c,
                               data={"reason": reason})
             client.send_ooc(f"{c.showname} was kicked.")
-            c.send_command("KK", reason)
+            c.send_packet('KK', {"reason": str(reason)})
             c.disconnect()
         client.server.webhooks.kick(c.ipid, reason, client, c.char_name)
     else:
@@ -176,7 +176,7 @@ def _do_ban(client, ipid, reason, ban_id, unban_date, ban_hdid=False):
                 database.ban(c.hdid, reason,
                              ban_type="hdid", ban_id=ban_id)
                 hdid = c.hdid
-            c.send_command("KB", reason)
+            c.send_packet('KB', {"reason": str(reason)})
             c.disconnect()
             char = c.char_name
             database.log_misc("ban", client, target=c,
@@ -553,8 +553,7 @@ def ooc_cmd_restart(client, password):
     if password != client.server.config["restartpass"]:
         raise ArgumentError("no")
     print(f"!!!{client.name} called /restart!!!")
-    client.server.send_all_cmd_pred(
-        "CT", "WARNING", "Restarting the server...")
+    client.server.send_all_packet('CT', {"name": 'WARNING', "message": 'Restarting the server...'})
     asyncio.get_running_loop().stop()
 
 

@@ -24,6 +24,18 @@ class FakeServer:
     char_list = []
 
 
+class ServerNamespace(SimpleNamespace):
+    """SimpleNamespace carrying the live-server hooks command paths touch."""
+
+    player_state_observer = SimpleNamespace(notify_changed=lambda *args, **kwargs: None)
+
+
+class HashableNamespace(SimpleNamespace):
+    """SimpleNamespace usable in client sets (the base class is unhashable)."""
+
+    __hash__ = object.__hash__
+
+
 class FakeHubManager:
     def __init__(self):
         self.server = FakeServer()
@@ -148,6 +160,7 @@ class FakeBroadcastArea:
         self.hp_def = 7
         self.hp_pro = 8
         self.background = "test-bg"
+        self.overlay = ""
         self.pos_lock = ["wit"]
         self.last_ic_message = None
         self.sent = []
@@ -160,8 +173,19 @@ class FakeBroadcastArea:
         self.evi_list = EvidenceList()
         self.links = {}
 
-    def send_command(self, cmd, *args):
-        self.sent.append((cmd,) + tuple(args))
+    def send_bn(self, background, position="", overlay="", mode=1):
+        self.sent.append(("BN", background))
+
+    def send_packet(self, header, packet, extras=None, targets=None):
+        if header == "CT":
+            self.sent.append(("CT", packet["name"], packet["message"]))
+        elif header == "HP":
+            bar = 1 if packet["bar"] == "defense" else 2
+            self.sent.append(("HP", bar, packet["value"]))
+        elif header == "BN":
+            self.sent.append(("BN", packet["background"]))
+        else:
+            self.sent.append((header, packet, extras or {}))
 
     def broadcast_ooc(self, msg, exclude_list=None):
         self.ooc.append(msg)
@@ -732,7 +756,7 @@ def test_demo_broadcasts_to_real_clients(monkeypatch):
         def write(self, data):
             self.writes.append(data)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -848,11 +872,11 @@ def test_remote_client_excluded_from_player_list(make_area, monkeypatch):
 
     sent = []
     target = FakeTarget()
-    target.send_command = lambda cmd, *args: sent.append((cmd, args))
+    target.send_packet = lambda header, packet: sent.append((header, packet))
 
     area.broadcast_player_list_to_target(target)
 
-    jsn = json_module.loads(sent[0][1][0])
+    jsn = json_module.loads(sent[0][1]["data"])
     assert [str(c["id"]) for c in jsn["data"]] == ["1"]
 
 
@@ -863,12 +887,11 @@ def test_remote_client_ms_interception_tolerates_string_cid(monkeypatch):
         id=0,
         name="x",
         clients=set(),
-        area_manager=SimpleNamespace(char_list=["Char0"]),
+        area_manager=SimpleNamespace(id=0, name="hub", char_list=["Char0"]),
     )
+    rc.add_listener(lambda entry: None)
 
-    args = [str(i) for i in range(17)]
-    args[8] = "-1"
-    rc.send_command("MS", *args)  # must not raise TypeError
+    rc._notify_ic({"char_id": "-1", "message": "hi", "showname": "", "text_color": "0"})
 
     assert rc.area.area_manager.char_list == ["Char0"]
 
@@ -897,7 +920,7 @@ def test_executor_permissions_gm_only(monkeypatch):
 
     monkeypatch.setattr(remote_client, "_ensure_system_ipid", lambda db: None)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -960,7 +983,7 @@ def test_executor_invisible_to_gm_lifecycle(monkeypatch):
 
     monkeypatch.setattr(remote_client, "_ensure_system_ipid", lambda db: None)
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -1014,7 +1037,7 @@ def test_executor_invisible_to_gm_lifecycle(monkeypatch):
 def _server_with_client_manager():
     from server.client_manager import ClientManager
 
-    server = SimpleNamespace(
+    server = ServerNamespace(
         hub_manager=FakeHubManager(),
         config={
             "playerlimit": 64,
@@ -1053,6 +1076,7 @@ def test_executor_is_cm_in_claim_only_hub(monkeypatch):
     manager.hub_manager.server = server
     area = Area(manager, "Test Area")
     manager.areas.append(area)
+    area.can_cm = True
     manager.timer = Timer(0, area=area, hub=manager)
 
     executor = area.get_script_client()
@@ -1095,6 +1119,7 @@ def test_get_owners_excludes_executor(monkeypatch):
     manager.hub_manager.server = server
     area = Area(manager, "Test Area")
     manager.areas.append(area)
+    area.can_cm = True
 
     executor = area.get_script_client()
     assert executor in area._owners
@@ -1155,6 +1180,7 @@ def test_cm_executor_cannot_leave_area(monkeypatch):
     area = Area(manager, "Test Area")
     other = Area(manager, "Other Area")
     manager.areas.extend([area, other])
+    area.can_cm = True
 
     executor = area.get_script_client()
     assert executor.is_gm is False
@@ -1271,6 +1297,7 @@ def test_hub_shrink_disposes_automation_executors(monkeypatch, can_gm):
     dying.hub_manager.server = server
     area = Area(dying, "Test Area")
     dying.areas.append(area)
+    area.can_cm = True
     hm.hubs = [dying]
 
     executor = area.get_script_client()
@@ -1324,7 +1351,7 @@ def test_area_kick_ignores_remote_clients(monkeypatch):
     gm.is_mod = True
     gm.area = area2
     gm.send_ooc = output.append
-    gm.send_command = lambda *a, **k: None
+    gm.send_packet = lambda *a, **k: None
 
     commands.call(gm, "area_kick", "***")
 
@@ -1361,7 +1388,7 @@ def test_stop_demo_stops_area_and_all_hub_demos(monkeypatch):
     gm.showname = "GM"
     gm.char_id = 0
     gm.area = area1
-    gm.send_command = lambda *a, **k: None
+    gm.send_packet = lambda *a, **k: None
     area1.clients.add(gm)
     manager.owners.add(gm)
 
@@ -2690,7 +2717,7 @@ def _gm_claim_hub(manager):
 
 def _gm_claim_client(area, *, is_mod=False):
     """Minimal client that can self-claim its hub via /gm."""
-    client = SimpleNamespace(
+    client = HashableNamespace(
         is_mod=is_mod,
         id=1,
         ipid="1",
@@ -2738,7 +2765,7 @@ def test_can_claim_in_game_false_when_occupied():
 
     manager = AreaManager(FakeHubManager(), "Test Hub")
     manager.can_gm = True
-    manager.owners.add(SimpleNamespace())
+    manager.owners.add(HashableNamespace())
     assert manager.can_claim_in_game() is False
 
 
@@ -2752,7 +2779,7 @@ def test_gm_refused_in_remote_gm_only_hub():
     manager.can_gm = True
     manager.remote_gm_only = True
 
-    client = SimpleNamespace(is_mod=False, area=SimpleNamespace(area_manager=manager))
+    client = HashableNamespace(is_mod=False, area=SimpleNamespace(area_manager=manager))
 
     with pytest.raises(ClientError, match="You must be authorized"):
         ooc_cmd_gm(client, "")
