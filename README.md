@@ -116,7 +116,7 @@ git pull
 
 (On Windows: `venv\Scripts\pip install -r requirements.txt`.) The start
 scripts (`start-unix.sh` / `start-windows.bat`) also refresh the
-dependencies automatically each time they launch.
+dependencies automatically when `requirements.txt` changes.
 
 ## Protocol library (aolib)
 
