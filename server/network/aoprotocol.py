@@ -331,6 +331,17 @@ class AOProtocol(asyncio.Protocol):
         if self.server.config["asset_url"] != "":
             self.client.send_packet('ASS', {"asset_url": str(self.server.config['asset_url'])})
 
+    def net_cmd_client_version(self, _):
+        """Aolib clients advertise their version to opt into the JSON wire.
+
+        client_version#<parts...>#% (custom packet)
+
+        KFO-only features travel on JSON, so a client that speaks JSON gets
+        switched over; legacy clients never send this and stay on Fanta.
+        """
+        self.client.ao.set_json_mode(True)
+        self.client.send_packet('decryptor', {"value": "JSON"})
+
     def net_cmd_ch(self, _):
         """Reset the client drop timeout (keepalive).
 
@@ -1917,6 +1928,7 @@ class AOProtocol(asyncio.Protocol):
         "ID": net_cmd_id,  # client version
         "CH": net_cmd_ch,  # keepalive
         "askchaa": net_cmd_askchaa,  # ask for list lengths
+        "client_version": net_cmd_client_version,  # aolib clients opt into JSON
         "RC": net_cmd_rc,  # character list
         "RM": net_cmd_rm,  # music list
         "RD": net_cmd_rd,  # done request, charscheck etc.
