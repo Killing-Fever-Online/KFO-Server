@@ -106,17 +106,10 @@ speaks JSON is switched over automatically on its first `{` frame.
 
 ## Updating the server
 
-When you pull an update, run the dependency install again so new libraries
-(such as `aolib`) reach the virtual environment:
-
-```bash
-git pull
-./venv/bin/pip install -r requirements.txt
-```
-
-(On Windows: `venv\Scripts\pip install -r requirements.txt`.) The start
-scripts (`start-unix.sh` / `start-windows.bat`) also refresh the
-dependencies automatically when `requirements.txt` changes.
+When you pull an update, just start the server again — `start_server.py`
+checks that every dependency is importable and runs
+`pip install -r requirements.txt` for you if anything is missing (for
+example when a new library like `aolib` is added).
 
 ## Protocol library (aolib)
 

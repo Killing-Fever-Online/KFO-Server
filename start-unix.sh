@@ -2,15 +2,6 @@
 
 set -euxo pipefail
 
-# Reinstall dependencies only when requirements.txt changes (hash stamp).
-STAMP=".requirements.md5"
-CURRENT=$(md5sum requirements.txt | cut -d' ' -f1)
-if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$CURRENT" ]; then
-	echo "Installing dependencies..."
-	./venv/bin/python3 -m pip install -r requirements.txt --quiet
-	echo "$CURRENT" > "$STAMP"
-fi
-
 while [ true ]
 do
 	echo "Starting up server..."

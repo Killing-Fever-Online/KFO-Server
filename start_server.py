@@ -22,6 +22,7 @@ def check_deps():
         import geoip2
         import discord
         import stun
+        import aolib
     except ModuleNotFoundError:
         print("Installing dependencies for you...")
         try:
