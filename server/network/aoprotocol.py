@@ -215,6 +215,7 @@ class AOProtocol(asyncio.Protocol):
 
         # Disables fantacrypt for clients older than 2.9, required for AO2-Client to send HDID.
         self.client.send_packet('decryptor', {"value": str('NOENCRYPT')})
+        logger.info("Sent decryptor to %s; awaiting HI", self.client.ipid)
 
     def connection_lost(self, exc):
         """User disconnected
@@ -253,6 +254,7 @@ class AOProtocol(asyncio.Protocol):
 
         """
         hdid = str(packet.get("hdid") or "")
+        logger.info("HI received from %s", self.client.ipid)
         if not hdid:
             return
         # We already got an assigned hdid by the server
