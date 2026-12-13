@@ -1,4 +1,6 @@
 @echo off
+echo Installing dependencies...
+venv\Scripts\python -m pip install -r requirements.txt --quiet
 :while
 echo Starting up server...
 venv\Scripts\python start_server.py

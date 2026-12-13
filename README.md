@@ -104,6 +104,20 @@ speaks JSON is switched over automatically on its first `{` frame.
   every packet the server can emit; `tests/test_wire_conformance.py` decodes them back and fails if a
   newly emitted header has no vector. Regenerate vectors only for an intentional protocol change:
 
+## Updating the server
+
+When you pull an update, run the dependency install again so new libraries
+(such as `aolib`) reach the virtual environment:
+
+```bash
+git pull
+./venv/bin/pip install -r requirements.txt
+```
+
+(On Windows: `venv\Scripts\pip install -r requirements.txt`.) The start
+scripts (`start-unix.sh` / `start-windows.bat`) also refresh the
+dependencies automatically each time they launch.
+
 ## Protocol library (aolib)
 
 The server speaks the AO2 wire through **aolib**, pinned in

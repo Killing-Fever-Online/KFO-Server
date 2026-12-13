@@ -2,6 +2,9 @@
 
 set -euxo pipefail
 
+# Keep the venv in sync with requirements.txt (e.g. aolib added in an update).
+./venv/bin/python3 -m pip install -r requirements.txt --quiet
+
 while [ true ]
 do
 	echo "Starting up server..."
