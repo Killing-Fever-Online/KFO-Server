@@ -1,6 +1,8 @@
 import sys
 import subprocess
 import os
+import importlib.metadata
+import re
 
 
 # Install dependencies in case one is missing
@@ -14,16 +16,23 @@ def check_deps():
         )
         sys.exit(1)
 
-    try:
-        import oyaml
-        import websockets
-        import arrow
-        import pytimeparse
-        import geoip2
-        import discord
-        import stun
-        import aolib
-    except ModuleNotFoundError:
+    # Check every package in requirements.txt against the venv; no
+    # hard-coded import list to keep in sync when a library is added.
+    missing = []
+    with open("requirements.txt", encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            name = re.split(r"[<>=!~\[]", line, 1)[0].strip()
+            if not name:
+                continue
+            try:
+                importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                missing.append(name)
+
+    if missing:
         print("Installing dependencies for you...")
         try:
             subprocess.check_call(
