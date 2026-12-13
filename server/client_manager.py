@@ -466,7 +466,7 @@ class ClientManager:
             Send an out-of-character message to the client.
             :param msg: message to send
             """
-            self.send_packet('CT', {"name": self.server.config['hostname'], "message": msg, "is_from_server": True})
+            self.send_packet('CT', {"name": self.server.config['hostname'], "message": str(msg), "is_from_server": True})
 
         def send_motd(self):
             """Send the message of the day to the client."""
