@@ -95,7 +95,7 @@ class AOProtocol(asyncio.Protocol):
                 self.client._ao_decode_error("MS", exc, frame)
                 return
             packet.update(extras)
-            self.net_cmd_ms(packet)
+            self._run_handler("MS", self.net_cmd_ms, packet)
             return
         if frame.startswith("RT#"):
             # Legacy KFO clients may send the KFO arity, aolib decodes both.
@@ -104,7 +104,7 @@ class AOProtocol(asyncio.Protocol):
             except Exception as exc:  # noqa: BLE001 - routed to the client hook
                 self.client._ao_decode_error("RT", exc, frame)
                 return
-            self.net_cmd_rt(packet)
+            self._run_handler("RT", self.net_cmd_rt, packet)
             return
         self.client.ao.receive(frame)
 
@@ -151,6 +151,13 @@ class AOProtocol(asyncio.Protocol):
             # Command denials are control flow, not bugs: tell the client and
             # keep the connection alive (matches tsuserver3 behaviour).
             self.client.send_ooc(str(exc))
+        except Exception:  # noqa: BLE001
+            # A genuine bug must be logged but must never disconnect the client.
+            logger.exception(
+                "Unhandled exception processing '%s' from %s",
+                header, self.client.ipid,
+            )
+            self.client.send_ooc("An internal server error occurred. Please try again.")
 
     def _on_ms_packet(self, packet):
         extras = packet.pop("$extras", None) or {}
