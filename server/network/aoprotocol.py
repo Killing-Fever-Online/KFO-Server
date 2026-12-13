@@ -95,7 +95,7 @@ class AOProtocol(asyncio.Protocol):
                 self.client._ao_decode_error("MS", exc, frame)
                 return
             packet.update(extras)
-            self._run_handler("MS", self.net_cmd_ms, packet)
+            self._run_handler("MS", self.net_cmd_dispatcher["MS"], packet)
             return
         if frame.startswith("RT#"):
             # Legacy KFO clients may send the KFO arity, aolib decodes both.
@@ -104,7 +104,7 @@ class AOProtocol(asyncio.Protocol):
             except Exception as exc:  # noqa: BLE001 - routed to the client hook
                 self.client._ao_decode_error("RT", exc, frame)
                 return
-            self._run_handler("RT", self.net_cmd_rt, packet)
+            self._run_handler("RT", self.net_cmd_dispatcher["RT"], packet)
             return
         self.client.ao.receive(frame)
 
