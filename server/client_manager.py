@@ -286,8 +286,7 @@ class ClientManager:
 
         def _ao_handler_error(self, header, error, packet):
             logger.exception("Unhandled exception processing '%s' from %s", header, self.ipid)
-            self.send_packet('KK', {"reason": str('An internal server error occurred. Please reconnect.')})
-            self.disconnect()
+            self.send_ooc("An internal server error occurred. Please try again.")
 
         def send_ms(self, packet, **extras):
             """Send MS; KFO's triplex/video slots travel as JSON extras only."""

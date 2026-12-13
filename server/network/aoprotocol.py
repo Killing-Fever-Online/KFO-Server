@@ -145,7 +145,12 @@ class AOProtocol(asyncio.Protocol):
                 getattr(session.on, header)(callback)
 
     def _run_handler(self, header, handler, packet):
-        handler(self, packet)
+        try:
+            handler(self, packet)
+        except ClientError as exc:
+            # Command denials are control flow, not bugs: tell the client and
+            # keep the connection alive (matches tsuserver3 behaviour).
+            self.client.send_ooc(str(exc))
 
     def _on_ms_packet(self, packet):
         extras = packet.pop("$extras", None) or {}

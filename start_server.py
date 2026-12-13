@@ -24,7 +24,7 @@ def check_deps():
             line = line.split("#", 1)[0].strip()
             if not line:
                 continue
-            name = re.split(r"[<>=!~\[]", line, 1)[0].strip()
+            name = re.split(r"[<>=!~\[]", line, maxsplit=1)[0].strip()
             if not name:
                 continue
             try:
