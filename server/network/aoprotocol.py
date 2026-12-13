@@ -480,7 +480,7 @@ class AOProtocol(asyncio.Protocol):
         pos = str(packet.get("side", ""))
         sfx = str(packet.get("sfx_name", ""))
         emote_mod = packets.enum_position(packets.EMOTE_MODIFIERS, packet.get("emote_modifier"))
-        cid = int(packet.get("char_id", -1) or -1)
+        cid = packets.ms_int(packet.get("char_id"), -1)
         sfx_delay = int(packet.get("sfx_delay", 0) or 0)
         button = packets.legacy_button(packet.get("shout_modifier"))
         evidence = int(packet.get("evidence_id", 0) or 0)
@@ -488,7 +488,7 @@ class AOProtocol(asyncio.Protocol):
         ding = int(bool(packet.get("realization")))
         color = packets.enum_position(packets.TEXT_COLORS, packet.get("text_color"))
         showname = str(packet.get("showname", ""))
-        charid_pair = int(packet.get("paired_charid", -1) or -1)
+        charid_pair = packets.ms_int(packet.get("paired_charid"), -1)
         pair_order = packet.get("paired_order", 0)
         offset_pair = packets.offset_text(packet.get("offset"))
         nonint_pre = int(bool(packet.get("noninterrupting_preanim")))
@@ -1556,7 +1556,7 @@ class AOProtocol(asyncio.Protocol):
             )
             self.client.change_music(
                 song,
-                int(packet.get("char_id", -1) or -1),
+                packets.ms_int(packet.get("char_id"), -1),
                 str(packet.get("showname") or ""),
                 bits,
             )
