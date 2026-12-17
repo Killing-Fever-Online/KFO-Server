@@ -114,7 +114,7 @@ example when a new library like `aolib` is added).
 ## Protocol library (aolib)
 
 The server speaks the AO2 wire through **aolib**, pinned in
-`requirements.txt` (`aolib==2.6.8`), and every custom packet the server
+`requirements.txt` (`aolib==2.6.9`), and every custom packet the server
 sends is registered through aolib's packet registry — see
 [docs/custom_packets.md](docs/custom_packets.md).
 
