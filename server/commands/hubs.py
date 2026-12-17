@@ -86,7 +86,7 @@ def ooc_cmd_hub(client, arg):
                 preflist = client.server.supported_features.copy()
                 if not hub.arup_enabled or client.viewing_hub_list:
                     preflist.remove("arup")
-                client.send_command("FL", *preflist)
+                client.send_packet('FL', {"features": [*preflist]})
                 client.send_ooc(f"Changed to hub [{hub.id}] {hub.name}.")
                 client.change_area(hub.default_area())
                 client.area.area_manager.send_arup_players([client])
@@ -633,8 +633,7 @@ def ooc_cmd_arup_enable(client):
             "ARUP system is already enabled! Use /arup_disable to disable it."
         )
     client.area.area_manager.arup_enabled = True
-    client.area.area_manager.send_command(
-        "FL", client.server.supported_features)
+    client.area.area_manager.send_packet('FL', {"features": [client.server.supported_features]})
     client.area.area_manager.broadcast_area_list(refresh=True)
     client.area.area_manager.broadcast_ooc(
         "ARUP system has been enabled for this hub.")
@@ -654,7 +653,7 @@ def ooc_cmd_arup_disable(client):
     client.area.area_manager.arup_enabled = False
     preflist = client.server.supported_features.copy()
     preflist.remove("arup")
-    client.area.area_manager.send_command("FL", *preflist)
+    client.area.area_manager.send_packet('FL', {"features": [*preflist]})
     client.area.area_manager.broadcast_area_list(refresh=True)
     client.area.area_manager.broadcast_ooc(
         "ARUP system has been disabled for this hub."

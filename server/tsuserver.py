@@ -1,9 +1,13 @@
+"""KFO-Server main server class."""
+
 import sys
 import logging
 import asyncio
 import importlib
 import traceback
 
+import aolib
+from server.network import packets
 import websockets
 import geoip2.database
 import aiohttp
@@ -275,13 +279,10 @@ class TsuServer3:
 
         for line, rangeBan in enumerate(self.ipRange_bans):
             if rangeBan != "" and ((peername.startswith(rangeBan) and (rangeBan.endswith('.') or rangeBan.endswith(':'))) or asn == rangeBan):
-                msg = "BD#"
-                msg += "Abuse\r\n"
-                msg += f"ID: {line}\r\n"
-                msg += "Until: N/A"
-                msg += "#%"
-
-                transport.write(msg.encode("utf-8"))
+                reason = f"Abuse\r\nID: {line}\r\nUntil: N/A"
+                transport.write(
+                    aolib.wire.encode(aolib.wire.s2c_schemas["BD"], {"reason": reason}, "fanta").encode("utf-8")
+                )
                 raise ClientError
 
         c = self.client_manager.new_client(transport)
@@ -563,14 +564,13 @@ class TsuServer3:
                 return True
         return False
 
-    def send_all_cmd_pred(self, cmd, *args, pred=lambda x: True):
+    def send_all_packet(self, header, packet, pred=lambda x: True):
         """
-        Broadcast an AO-compatible command to all clients that satisfy
-        a predicate.
+        Broadcast a typed packet to all clients that satisfy a predicate.
         """
         for client in self.client_manager.clients:
             if pred(client):
-                client.send_command(cmd, *args)
+                client.send_packet(header, packet)
 
     def broadcast_global(self, client, msg, as_mod=False):
         """
@@ -588,8 +588,11 @@ class TsuServer3:
         ooc_name = (
             f"<dollar>G[{client.area.area_manager.abbreviation}]|{as_mod}{client.name}"
         )
-        self.send_all_cmd_pred("CT", ooc_name, msg,
-                               pred=lambda x: not x.muted_global)
+        self.send_all_packet("CT", {
+            "name": ooc_name,
+            "message": msg,
+            "is_from_server": True,
+        }, pred=lambda x: not x.muted_global)
 
     def send_modchat(self, client, msg):
         """
@@ -600,7 +603,11 @@ class TsuServer3:
         """
         ooc_name = "{}[{}][{}]".format(
             "<dollar>M", client.area.id, client.name)
-        self.send_all_cmd_pred("CT", ooc_name, msg, pred=lambda x: x.is_mod)
+        self.send_all_packet("CT", {
+            "name": ooc_name,
+            "message": msg,
+            "is_from_server": True,
+        }, pred=lambda x: x.is_mod)
 
     def broadcast_need(self, client, msg):
         """
@@ -610,13 +617,11 @@ class TsuServer3:
         :param msg: message
 
         """
-        self.send_all_cmd_pred(
-            "CT",
-            self.config["hostname"],
-            f"=== Advert ===\r\n{client.name} in {client.area.name} [{client.area.id}] (Hub {client.area.area_manager.id}) needs {msg}\r\n===============",
-            "1",
-            pred=lambda x: not x.muted_adverts,
-        )
+        self.send_all_packet("CT", {
+            "name": self.config["hostname"],
+            "message": f"=== Advert ===\r\n{client.name} in {client.area.name} [{client.area.id}] (Hub {client.area.area_manager.id}) needs {msg}\r\n===============",
+            "is_from_server": True,
+        }, pred=lambda x: not x.muted_adverts)
 
     def send_arup(self, client, args):
         """Update the area properties for this 2.6 client.
@@ -652,7 +657,7 @@ class TsuServer3:
                 except Exception:
                     return
 
-        client.send_command("ARUP", *args)
+        client.send_packet("ARUP", packets.arup(args))
 
     def send_discord_chat(self, name, message, hub_id=0, area_id=0):
         area = self.hub_manager.get_hub_by_id(hub_id).get_area_by_id(area_id)

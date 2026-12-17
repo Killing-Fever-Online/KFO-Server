@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   # PRs and pushes: regenerate the docs from the code, enforce the generator's
-  # structural validations + idempotency, and build the site. (The legacy
-  # pythonapp.yml only lints; the local test suite is run by developers.)
+  # structural validations + idempotency, and build the site. (The pytest
+  # suite runs in pythonapp.yml.)
   check:
     runs-on: ubuntu-latest
     steps:

@@ -21,6 +21,8 @@ instead, please head to [wiki.killingfeveronline.com](https://wiki.killingfevero
   markers.
 - **[Demo Scripting](demo_scripting.md)** - how to set up recorded scenes
   ("demos") and automatic triggers.
+- **[Custom Packets](custom_packets.md)** - for developers: how to add your
+  own packets and fields without touching the AO wire spec.
 
 ## How to read a command
 

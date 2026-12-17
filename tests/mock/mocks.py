@@ -1,6 +1,8 @@
 import asyncio
 from typing import Callable, Optional
 
+import aolib
+
 
 class MockClient:
     """
@@ -17,18 +19,33 @@ class MockClient:
         # Optional references the real server might add; kept for parity
         self.server = None
         self.area = None
+        self.is_checked = False
+        self.hdid = ""
+        self.version = ""
+        self.software = ""
+        self.is_mod = False
+        self.has_multilayer_audio = False
+        self.evi_list = []
+        self.ao = aolib.client(aolib.SessionConfig(send=self._write_wire))
 
-    def send_command(self, command: str, *args) -> None:
-        """Encode and write an AO-style command to the transport.
+    def _write_wire(self, wire: str) -> None:
+        self.transport.write(wire.encode("utf-8"))
 
-        Example: send_command("decryptor", "NOENCRYPT") ->
-        b"decryptor#NOENCRYPT#%"
-        """
-        msg = command
-        if args:
-            msg += "#" + "#".join(str(a) for a in args)
-        msg += "#%"
-        self.transport.write(msg.encode("utf-8"))
+    def send_packet(self, header: str, packet: dict, extras=None) -> None:
+        """Encode one typed packet the way the real Client does (spec Fanta)."""
+        from server.network import packets
+
+        packet = dict(packet)
+        if header in packets.CUSTOM_HEADERS:
+            self.ao.send_custom(header, packet)
+            return
+        if header == "PU":
+            mapped = packets.pu_fanta(packet)
+            if mapped is None:
+                return
+            packet = mapped
+        wire = aolib.wire.encode(aolib.wire.s2c_schemas[header], packet, "fanta")
+        self._write_wire(wire)
 
     # AOProtocol may call disconnect when timeouts happen
     def disconnect(self) -> None:

@@ -137,30 +137,6 @@ def strip_ic_markup(text):
     )
 
 
-def encode_ao_packet(params):
-    new_params = []
-    for arg in params:
-        if type(arg) is tuple:
-            encoded = []
-            for tup in arg:
-                encoded.append(
-                    str(tup)
-                    .replace("#", "<num>")
-                    .replace("%", "<percent>")
-                    .replace("$", "<dollar>")
-                    .replace("&", "<and>")
-                )
-            new_params.append(tuple(encoded))
-        else:
-            new_params.append(
-                str(arg)
-                .replace("#", "<num>")
-                .replace("%", "<percent>")
-                .replace("$", "<dollar>")
-                .replace("&", "<and>")
-            )
-    return new_params
-
 def derelative(sample):
     while '../' in sample or '/..' in sample or '..\\' in sample or '\\..' in sample:
         sample = sample.replace(

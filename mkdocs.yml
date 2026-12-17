@@ -61,3 +61,4 @@ nav:
       - Demo Scripting: demo_scripting.md
       - Battle System: battle_commands_user_guide.md
       - Character URL Guide: url_guide.md
+      - Custom Packets: custom_packets.md
