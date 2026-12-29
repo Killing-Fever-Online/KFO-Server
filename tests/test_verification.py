@@ -200,6 +200,7 @@ def test_auto_ban_kicks_matching_ipid_and_revokes_remembered(monkeypatch):
     def fake_log(*args, **kwargs):
         calls["log"] = (args, kwargs)
 
+    monkeypatch.setattr(database, "find_ban", lambda **kwargs: None)
     monkeypatch.setattr(database, "ban", fake_ban)
     monkeypatch.setattr(database, "log_misc", fake_log)
 
@@ -215,3 +216,53 @@ def test_auto_ban_kicks_matching_ipid_and_revokes_remembered(monkeypatch):
     assert not other_ip.disconnected
     assert same_ip_a.sent[0][0] == "KB"
     assert vm.get_remembered("hdid-a", 5, now=12) is None
+
+
+def test_auto_ban_reuses_existing_ip_ban_without_unique_error(monkeypatch):
+    from types import SimpleNamespace
+
+    from server import database
+    from server.tsuserver import TsuServer3
+
+    class FakeClient:
+        def __init__(self, ipid):
+            self.ipid = ipid
+            self.sent = []
+            self.disconnected = False
+
+        def send_command(self, command, *args):
+            self.sent.append((command, args))
+
+        def disconnect(self):
+            self.disconnected = True
+
+    vm = make_manager()
+    client = FakeClient(840)
+    server = SimpleNamespace(
+        verification=vm,
+        client_manager=SimpleNamespace(clients={client}),
+    )
+    calls = {}
+    existing = SimpleNamespace(ban_id=99, unban_date=None)
+
+    def fail_ban(*args, **kwargs):
+        raise AssertionError("database.ban should not be called for existing ban")
+
+    def fake_log(*args, **kwargs):
+        calls["log"] = (args, kwargs)
+
+    monkeypatch.setattr(database, "find_ban", lambda **kwargs: existing)
+    monkeypatch.setattr(database, "ban", fail_ban)
+    monkeypatch.setattr(database, "unban", fail_ban)
+    monkeypatch.setattr(database, "log_misc", fake_log)
+
+    TsuServer3.auto_ban_ipid(
+        server, 840, "Quarantine spam: blocked packet MS", 3600
+    )
+
+    assert client.disconnected
+    assert client.sent[0][0] == "KB"
+    data = calls["log"][1]["data"]
+    assert data["ipid"] == 840
+    assert data["ban_id"] == 99
+    assert data["ban_created"] is False

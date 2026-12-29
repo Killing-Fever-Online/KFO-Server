@@ -324,17 +324,34 @@ class TsuServer3:
         return True
 
     def auto_ban_ipid(self, ipid, reason, duration_seconds, repeat=False):
-        """Ban an IPID through the existing ban system and kick its clients."""
-        unban_date = arrow.get().shift(seconds=duration_seconds).datetime
+        """Ban an IPID through the existing ban system and kick its clients.
+
+        Quarantine clients opened before an earlier ban can still report a
+        violation.  Reuse an existing active ban instead of trying to insert a
+        duplicate row into ``ip_bans`` (which has a UNIQUE ipid constraint).
+        """
         ban_id = None
+        ban_created = False
         try:
-            ban_id = database.ban(
-                ipid,
-                reason,
-                ban_type="ipid",
-                banned_by=None,
-                unban_date=unban_date,
-            )
+            existing = database.find_ban(ipid=ipid)
+            if existing is not None and existing.unban_date is not None:
+                if arrow.get(existing.unban_date) <= arrow.utcnow():
+                    database.unban(existing.ban_id)
+                    existing = None
+            if existing is not None:
+                ban_id = existing.ban_id
+            else:
+                unban_date = arrow.get().shift(
+                    seconds=duration_seconds
+                ).datetime
+                ban_id = database.ban(
+                    ipid,
+                    reason,
+                    ban_type="ipid",
+                    banned_by=None,
+                    unban_date=unban_date,
+                )
+                ban_created = True
         except Exception:
             logger.exception("Failed to auto-ban IPID %s", ipid)
 
@@ -353,14 +370,29 @@ class TsuServer3:
             c.disconnect()
             kicked += 1
 
-        logger.warning(
-            "Auto-banned IPID %s for %ss%s (%s); kicked %d client(s)",
-            ipid,
-            duration_seconds,
-            " [repeat]" if repeat else "",
-            reason,
-            kicked,
-        )
+        if ban_created:
+            logger.warning(
+                "Auto-banned IPID %s for %ss%s (%s); kicked %d client(s)",
+                ipid,
+                duration_seconds,
+                " [repeat]" if repeat else "",
+                reason,
+                kicked,
+            )
+        elif ban_id is not None:
+            logger.info(
+                "IPID %s already banned (ban ID %s); kicked %d client(s) "
+                "for quarantine spam",
+                ipid,
+                ban_id,
+                kicked,
+            )
+        else:
+            logger.error(
+                "Auto-ban for IPID %s failed; kicked %d client(s) anyway",
+                ipid,
+                kicked,
+            )
         try:
             database.log_misc(
                 "auto_ban",
@@ -370,6 +402,7 @@ class TsuServer3:
                     "reason": reason,
                     "duration_seconds": duration_seconds,
                     "repeat": repeat,
+                    "ban_created": ban_created,
                     "kicked": kicked,
                 },
             )
