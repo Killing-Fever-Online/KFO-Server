@@ -27,6 +27,8 @@ from server.web_view.gm_panel import GMPanelApp
 from server.constants import remove_URL, dezalgo
 from server.medieval_parser import MedievalParser
 from server.radio import RadioManager
+from server.verification import VerificationManager
+from server.area import Area
 
 
 logger = logging.getLogger("main")
@@ -86,6 +88,7 @@ class TsuServer3:
         self.command_aliases = {}
         self.gm_panel_bridge = None
         self.gm_panel_app_obj = None
+        self._quarantine_area = None
 
         try:
             self.geoIpReader = geoip2.database.Reader(
@@ -124,6 +127,7 @@ class TsuServer3:
             print("Please check sample config files for the correct format.")
             sys.exit(1)
 
+        self.verification = VerificationManager(self)
         self.medieval_parser = MedievalParser()
         self.client_manager = ClientManager(self)
         self.player_state_observer = PlayerStateObserver(self)
@@ -254,6 +258,137 @@ class TsuServer3:
         """Get the server's current version."""
         return f"{self.release}.{self.major_version}.{self.minor_version}"
 
+    def precheck_connection(self, transport):
+        """Reject connections before allocating a client/player ID.
+
+        Per-IP connection rate limiting and the per-IP multiclient cap used to
+        run after ``new_client`` had already consumed a player ID and joined an
+        area.  Check them up front so rejected sockets cost nothing.
+        """
+        peername = transport.get_extra_info("peername")[0]
+        ipid = database.ipid(peername)
+        if self.client_manager.check_connection_rate(ipid):
+            transport.write(
+                b"BD#Connection rate limit exceeded. Please try again later.#%"
+            )
+            transport.close()
+            return False
+        if not self.client_manager.new_client_preauth_ipid(ipid):
+            transport.write(
+                b"BD#Maximum clients reached.\nDisconnect one of your clients to continue.#%"
+            )
+            transport.close()
+            return False
+        return True
+
+    def get_quarantine_area(self):
+        """Return the hidden area that holds clients awaiting verification."""
+        if self._quarantine_area is None:
+            area = Area(self.hub_manager.default_hub(), "Verification")
+            area.hidden = True
+            area.can_getarea = False
+            area.can_change_status = False
+            area.can_dj = False
+            area.music_locked = True
+            area.can_wtce = False
+            area.can_cm = False
+            area.can_battle = False
+            area.locking_allowed = False
+            area.can_radio = False
+            self._quarantine_area = area
+        return self._quarantine_area
+
+    def enter_quarantine(self, client):
+        """Move an unverified client into the hidden quarantine area.
+
+        Returns False after rejecting/closing the connection when the
+        quarantine cap or reserved verified player slots are exhausted.
+        """
+        verification = self.verification
+        quarantined = sum(
+            1
+            for c in self.client_manager.clients
+            if getattr(c, "is_quarantined", False)
+        )
+        if quarantined >= verification.quarantine_max:
+            client.send_command(
+                "BD", "Verification queue is full. Please try again later."
+            )
+            client.disconnect()
+            return False
+        if (
+            verification.reserved_verified_slots
+            and len(self.client_manager.cur_id)
+            < verification.reserved_verified_slots
+        ):
+            client.send_command("BD", "This server is full.")
+            client.disconnect()
+            return False
+
+        area = self.get_quarantine_area()
+        old_area = client.area
+        if old_area is not None and client in old_area.clients:
+            old_area.clients.discard(client)
+        client.area = area
+        area.clients.add(client)
+        client.is_quarantined = True
+        client.is_verified = False
+        client._hidden = True
+        client.quarantine_char_selected = False
+        client.verify_attempts = 0
+        client.cancel_quarantine_timer()
+
+        def expire():
+            if getattr(client, "is_quarantined", False):
+                client.send_ooc(
+                    "Verification timed out. Reconnect and use /kfo code in Discord for a new code."
+                )
+                client.disconnect()
+
+        client.quarantine_timer = asyncio.get_running_loop().call_later(
+            verification.quarantine_timeout_seconds, expire
+        )
+        return True
+
+    def promote_client(self, client):
+        """Move a newly verified client from quarantine into normal play."""
+        client.cancel_quarantine_timer()
+        client.is_quarantined = False
+        client.is_verified = True
+        client._hidden = False
+        old_area = client.area
+        if old_area is not None and client in old_area.clients:
+            old_area.clients.discard(client)
+
+        target = self.hub_manager.default_hub().default_area()
+        keep_char = bool(getattr(client, "quarantine_char_selected", False))
+        if keep_char and client.char_id is not None and client.char_id != -1:
+            if (
+                not target.area_manager.is_valid_char_id(client.char_id)
+                or not target.is_char_available(client.char_id)
+            ):
+                keep_char = False
+        if not keep_char:
+            client.char_id = -1
+        client.area = target
+        client.joined = True
+        client.quarantine_char_selected = False
+
+        target.new_client(client)
+        if keep_char:
+            client.resync_session()
+            if client.first_joined:
+                client.first_joined = False
+                target.broadcast_ooc(
+                    f"[{client.id}] {client.showname} has joined!"
+                )
+        else:
+            client.send_done()
+        client.send_motd()
+        client.send_hub_info()
+        target.area_manager.send_arup_players()
+        self.player_state_observer.notify_changed(client)
+
     def new_client(self, transport):
         """
         Create a new client based on a raw transport by passing
@@ -299,7 +434,13 @@ class TsuServer3:
         bridge = getattr(self, "gm_panel_bridge", None)
         if bridge is not None:
             bridge.on_client_disconnected(client)
-        if client.area:
+        client.cancel_quarantine_timer()
+        if getattr(client, "is_quarantined", False):
+            # Quarantine clients are not part of any registered area, so drop
+            # them silently instead of broadcasting leave/ARUP updates.
+            if client.area is not None and client in client.area.clients:
+                client.area.clients.discard(client)
+        elif client.area:
             area = client.area
             if (
                 not area.dark
@@ -315,9 +456,14 @@ class TsuServer3:
 
     @property
     def player_count(self):
-        """Get the number of non-spectating clients."""
+        """Get the number of non-spectating, non-quarantined clients."""
         return len(
-            [client for client in self.client_manager.clients if client.char_id != -1]
+            [
+                client
+                for client in self.client_manager.clients
+                if client.char_id != -1
+                and not getattr(client, "is_quarantined", False)
+            ]
         )
 
     def load_config(self):
@@ -405,6 +551,23 @@ class TsuServer3:
             self.config["block_relative"] = False
         if "global_chat" not in self.config:
             self.config["global_chat"] = True
+        verification_defaults = {
+            "enabled": False,
+            "discord_role_id": "",
+            "discord_guild_id": "",
+            "min_account_age_days": 0,
+            "code_ttl_seconds": 300,
+            "code_cooldown_seconds": 60,
+            "code_max_attempts": 5,
+            "quarantine_timeout_seconds": 120,
+            "quarantine_max": 32,
+            "remember_days": 7,
+            "reserved_verified_slots": 8,
+        }
+        if not isinstance(self.config.get("verification"), dict):
+            self.config["verification"] = {}
+        for key, default in verification_defaults.items():
+            self.config["verification"].setdefault(key, default)
         if "music_allow_url" not in self.config:
             self.config["music_allow_url"] = True
 
@@ -569,6 +732,8 @@ class TsuServer3:
         a predicate.
         """
         for client in self.client_manager.clients:
+            if getattr(client, "is_quarantined", False):
+                continue
             if pred(client):
                 client.send_command(cmd, *args)
 

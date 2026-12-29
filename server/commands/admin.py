@@ -12,6 +12,7 @@ from . import mod_only, list_commands, list_submodules, help, Arg, command
 
 __all__ = [
     "ooc_cmd_motd",
+    "ooc_cmd_verify",
     "ooc_cmd_help",
     "ooc_cmd_kick",
     "ooc_cmd_ban",
@@ -43,6 +44,25 @@ def ooc_cmd_motd(client):
     Usage: /motd
     """
     client.send_motd()
+
+
+@command(Arg("code", rest=True, default="", help="verification code"))
+def ooc_cmd_verify(client, code):
+    """
+    Verify this connection with a Discord code.
+    Usage: /verify <code>
+    """
+    if getattr(client, "is_quarantined", False):
+        client.send_ooc(
+            "Use /verify <code> with the one-time code from /kfo code in Discord."
+        )
+        return
+    if not getattr(client, "is_verified", True):
+        client.send_ooc(
+            "Use /verify <code> with the one-time code from /kfo code in Discord."
+        )
+        return
+    client.send_ooc("You are already verified.")
 
 
 @command(Arg("topic", rest=True, default="", help="command or category"))
@@ -164,6 +184,9 @@ def _do_ban(client, ipid, reason, ban_id, unban_date, ban_hdid=False):
         ban_id=ban_id,
         unban_date=unban_date,
     )
+    verification = getattr(client.server, "verification", None)
+    if verification is not None:
+        verification.forget_remembered(ipid=ipid)
 
     char = None
     hdid = None
@@ -176,6 +199,8 @@ def _do_ban(client, ipid, reason, ban_id, unban_date, ban_hdid=False):
                 database.ban(c.hdid, reason,
                              ban_type="hdid", ban_id=ban_id)
                 hdid = c.hdid
+                if verification is not None:
+                    verification.forget_remembered(hdid=c.hdid)
             c.send_command("KB", reason)
             c.disconnect()
             char = c.char_name

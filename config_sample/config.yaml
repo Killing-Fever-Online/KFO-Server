@@ -172,6 +172,33 @@ max_chars: 256
 # Maximum number of characters an IC message can contain
 max_chars_ic: 256
 
+# Discord-gated connection verification.
+# Unverified clients are quarantined until they type /verify <code> in OOC
+# using a one-time code from /kfo code in Discord. Requires bridgebot to be
+# enabled with a working Discord bot token.
+verification:
+  enabled: false
+  # optional: restrict /kfo code to this Discord server ID
+  discord_guild_id: ""
+  # optional: required role ID for /kfo code
+  discord_role_id: ""
+  # optional minimum Discord account age in days
+  min_account_age_days: 0
+  # how long a one-time code stays valid
+  code_ttl_seconds: 300
+  # per-Discord-user cooldown between code requests
+  code_cooldown_seconds: 60
+  # invalid /verify attempts allowed per connection
+  code_max_attempts: 5
+  # unverified connections are dropped after this many seconds
+  quarantine_timeout_seconds: 120
+  # max simultaneous quarantined connections
+  quarantine_max: 32
+  # remember verified (IPID, HDID) pairs for this many days
+  remember_days: 7
+  # free player slots kept available for verified players
+  reserved_verified_slots: 8
+
 # Set up a Discord Bridge bot that keeps track of user messages on both ends (AO2 and Discord).
 bridgebot:
   enabled: false # Whether this bot is enabled
