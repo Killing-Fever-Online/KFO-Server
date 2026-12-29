@@ -6,6 +6,8 @@ from discord.ext import commands
 from discord.utils import escape_markdown
 from discord.errors import Forbidden, HTTPException
 
+from server.verification import VerificationError
+
 
 class Bridgebot(commands.Bot):
     """
@@ -37,6 +39,11 @@ class Bridgebot(commands.Bot):
         except Exception as e:
             print(e)
 
+
+    async def on_member_remove(self, member):
+        verification = getattr(self.server, "verification", None)
+        if verification is not None:
+            verification.forget_discord(member.id)
 
     def add_commands(self):
         @self.command()
@@ -119,6 +126,64 @@ class Bridgebot(commands.Bot):
                     await interaction.response.send_message(chunk)
             else:
                 await interaction.response.send_message(msg)
+
+        @self.tree.command(
+            name="verify",
+            description="Get a one-time code to verify in the AO server",
+        )
+        async def verify(interaction: discord.Interaction):
+            verification = getattr(self.server, "verification", None)
+            if verification is None or not verification.enabled:
+                await interaction.response.send_message(
+                    "Verification is not enabled on this server.", ephemeral=True
+                )
+                return
+            guild_id = verification.discord_guild_id
+            if guild_id and guild_id != "0":
+                if interaction.guild is None or str(interaction.guild.id) != guild_id:
+                    await interaction.response.send_message(
+                        "This command can only be used in the associated server.",
+                        ephemeral=True,
+                    )
+                    return
+            role_id = verification.discord_role_id
+            if role_id and role_id != "0":
+                roles = getattr(interaction.user, "roles", [])
+                if not any(str(role.id) == role_id for role in roles):
+                    await interaction.response.send_message(
+                        "You need the verified member role to use this command.",
+                        ephemeral=True,
+                    )
+                    return
+            min_days = verification.min_account_age_days
+            if min_days > 0:
+                created_at = getattr(interaction.user, "created_at", None)
+                if created_at is None:
+                    await interaction.response.send_message(
+                        "Could not determine your Discord account age.", ephemeral=True
+                    )
+                    return
+                now = discord.utils.utcnow()
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=now.tzinfo)
+                if (now - created_at).total_seconds() < min_days * 86400:
+                    await interaction.response.send_message(
+                        f"Your Discord account must be at least {min_days} day(s) old to verify.",
+                        ephemeral=True,
+                    )
+                    return
+            try:
+                result = verification.issue_code(interaction.user.id)
+            except VerificationError as exc:
+                await interaction.response.send_message(str(exc), ephemeral=True)
+                return
+            minutes = max(1, result["ttl"] // 60)
+            await interaction.response.send_message(
+                f"Your KFO verification code is `{result['code']}`. "
+                f"It expires in {minutes} minute(s) and can be used once. "
+                f"Type `/verify {result['code']}` in the AO server's OOC chat to finish joining.",
+                ephemeral=True,
+            )
 
         @self.event
         async def on_message(message):

@@ -29,6 +29,14 @@ class ClientManager:
 
         def __init__(self, server, transport, user_id, ipid):
             self.is_checked = False
+            self.is_verified = not getattr(
+                getattr(server, "verification", None), "enabled", False
+            )
+            self.is_quarantined = False
+            self.quarantine_timer = None
+            self.quarantine_char_selected = False
+            self.quarantine_warned = False
+            self.verify_attempts = 0
             self.transport = transport
             self.hdid = ""
             self.id = user_id
@@ -555,6 +563,30 @@ class ClientManager:
                 if self.ipid != client.ipid and client.name == name:
                     return False
             return True
+
+        def cancel_quarantine_timer(self):
+            if self.quarantine_timer is not None:
+                self.quarantine_timer.cancel()
+                self.quarantine_timer = None
+
+        def send_quarantine_done(self):
+            """Send the minimal char-select state allowed while quarantined."""
+            self.char_id = -1
+            self.quarantine_char_selected = False
+            self.send_command("CharsCheck", *self.get_available_char_list())
+            self.send_command("DONE")
+
+        def quarantine_select_char(self, char_id):
+            """Select a character invisibly while awaiting verification."""
+            if char_id != -1:
+                if not self.area.area_manager.is_valid_char_id(char_id):
+                    raise ClientError("Invalid character ID.")
+                for c in self.area.clients:
+                    if c is not self and c.char_id == char_id:
+                        raise ClientError("Character not available.")
+            self.char_id = char_id
+            self.quarantine_char_selected = True
+            self.send_command("PV", self.id, "CID", self.char_id)
 
         def disconnect(self):
             """Disconnect the client gracefully."""
@@ -2834,13 +2866,13 @@ class ClientManager:
             return 0
         return self.delays[str(ipid)][spam_type]
 
-    def new_client_preauth(self, client):
+    def new_client_preauth_ipid(self, ipid):
         maxclients = self.server.config["multiclient_limit"]
-        for c in self.server.client_manager.clients:
-            if c.ipid == client.ipid:
-                if c.clientscon >= maxclients:
-                    return False
-        return True
+        count = sum(1 for c in self.clients if c.ipid == ipid)
+        return count < maxclients
+
+    def new_client_preauth(self, client):
+        return self.new_client_preauth_ipid(client.ipid)
 
     def check_connection_rate(self, ipid):
         """
@@ -2892,6 +2924,9 @@ class ClientManager:
         Remove a disconnected client from the client list.
         :param client: disconnected client
         """
+        cancel_timer = getattr(client, "cancel_quarantine_timer", None)
+        if cancel_timer is not None:
+            cancel_timer()
         if client in client.area.area_manager.owners:
             client.area.area_manager.owners.remove(client)
         for hub in self.server.hub_manager.hubs:

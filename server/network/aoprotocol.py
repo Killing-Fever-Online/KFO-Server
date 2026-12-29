@@ -8,7 +8,6 @@ from enum import Enum
 import asyncio
 import re
 import unicodedata
-import traceback
 import logging
 
 logger = logging.getLogger("aoprotocol")
@@ -24,6 +23,10 @@ class AOProtocol(asyncio.Protocol):
         STR_OR_EMPTY = (2,)
         INT = (3,)
         INT_OR_STR = 3
+
+    QUARANTINE_ALLOWED_PACKETS = frozenset(
+        {"HI", "ID", "CH", "askchaa", "RC", "RM", "RD", "CC", "CT"}
+    )
 
     def __init__(self, server):
         super().__init__()
@@ -60,6 +63,9 @@ class AOProtocol(asyncio.Protocol):
                     "Packet rate limit exceeded from %s (%d packets/sec)",
                     ipid, len(self._packet_times),
                 )
+                if getattr(self.client, "is_quarantined", False):
+                    if self._report_quarantine_violation("packet rate limit"):
+                        return
                 self.client.send_ooc(
                     "You are sending packets too fast. You have been disconnected."
                 )
@@ -81,6 +87,9 @@ class AOProtocol(asyncio.Protocol):
             packet_size = self.server.config["packet_size"]
 
         if len(buf) > packet_size * 8:  # convert bits to bytes
+            if getattr(self.client, "is_quarantined", False):
+                if self._report_quarantine_violation("oversized packet"):
+                    return
             self.client.send_ooc(
                 "Your last action was dropped because it was too big! Contact the server administrator for more information."
             )
@@ -92,6 +101,18 @@ class AOProtocol(asyncio.Protocol):
                 continue
             try:
                 cmd, *args = msg.split("#")
+                if (
+                    getattr(self.client, "is_quarantined", False)
+                    and cmd not in self.QUARANTINE_ALLOWED_PACKETS
+                ):
+                    logger.debug(
+                        "Blocked packet %s from quarantined client %s", cmd, ipid
+                    )
+                    if self._report_quarantine_violation(
+                        f"blocked packet {cmd}"
+                    ):
+                        return
+                    continue
                 self.net_cmd_dispatcher[cmd](self, args)
             except KeyError:
                 logger.debug(
@@ -107,46 +128,43 @@ class AOProtocol(asyncio.Protocol):
 
         :param transport: the transport object
         """
-        # Global connection rate limiting (not per-IP)
-        config = self.server.config.get("global_connection_rate", {})
-        max_per_second = config.get("max_per_second", 0)
-        if max_per_second > 0:
-            now = time.time()
-            if not hasattr(self.server, "_conn_times"):
-                self.server._conn_times = []
-            self.server._conn_times.append(now)
-            self.server._conn_times = [t for t in self.server._conn_times if now - t < 1.0]
-            if len(self.server._conn_times) > max_per_second:
-                logger.warning(
-                    "Global connection rate limit exceeded (%d connections/sec)",
-                    len(self.server._conn_times),
-                )
-                transport.write(b"BD#Server is experiencing high connection volume. Please try again later.#%")
-                transport.close()
+        # Per-IP rate/multiclient checks happen before allocating a player ID
+        # when the server supports prechecks.  The global rate limiter counts
+        # admitted (verified) clients, not raw unverified connections.
+        prechecked = False
+        precheck = getattr(self.server, "precheck_connection", None)
+        if precheck is not None:
+            if not precheck(transport):
                 return
+            prechecked = True
 
         try:
             self.client = self.server.new_client(transport)
         except ClientError:
-            print(traceback.format_exc())
+            logger.debug("Connection rejected before handshake")
             transport.close()
             return
 
-        if self.server.client_manager.check_connection_rate(self.client.ipid):
-            self.client.send_command(
-                "BD",
-                "Connection rate limit exceeded. Please try again later.",
-            )
-            self.client.disconnect()
+        if self.client is None:
+            transport.close()
             return
 
-        if not self.server.client_manager.new_client_preauth(self.client):
-            self.client.send_command(
-                "BD",
-                "Maximum clients reached.\nDisconnect one of your clients to continue.",
-            )
-            self.client.disconnect()
-            return
+        if not prechecked:
+            if self.server.client_manager.check_connection_rate(self.client.ipid):
+                self.client.send_command(
+                    "BD",
+                    "Connection rate limit exceeded. Please try again later.",
+                )
+                self.client.disconnect()
+                return
+
+            if not self.server.client_manager.new_client_preauth(self.client):
+                self.client.send_command(
+                    "BD",
+                    "Maximum clients reached.\nDisconnect one of your clients to continue.",
+                )
+                self.client.disconnect()
+                return
 
         # Client needs to send CHECK#% within the timeout - otherwise,
         # it will be automatically dropped.
@@ -156,6 +174,145 @@ class AOProtocol(asyncio.Protocol):
 
         # Disables fantacrypt for clients older than 2.9, required for AO2-Client to send HDID.
         self.client.send_command("decryptor", "NOENCRYPT")
+
+    def _check_global_admission(self):
+        """Global per-second cap on admitted (verified) clients."""
+        config = self.server.config.get("global_connection_rate", {})
+        max_per_second = config.get("max_per_second", 0)
+        if max_per_second <= 0:
+            return True
+        now = time.time()
+        if not hasattr(self.server, "_conn_times"):
+            self.server._conn_times = []
+        times = [t for t in self.server._conn_times if now - t < 1.0]
+        if len(times) >= max_per_second:
+            logger.warning(
+                "Global connection rate limit exceeded (%d admissions/sec)",
+                len(times),
+            )
+            self.server._conn_times = times
+            return False
+        times.append(now)
+        self.server._conn_times = times
+        return True
+
+    def _send_quarantine_instructions(self):
+        verification = getattr(self.server, "verification", None)
+        if verification is None:
+            return
+        minutes = max(1, verification.code_ttl_seconds // 60)
+        timeout = verification.quarantine_timeout_seconds
+        self.client.send_ooc(
+            "🔒 Discord verification required. Use /verify in the KFO Discord "
+            f"to get a code, then type /verify <code> in OOC here. "
+            f"Codes last {minutes} min; this verification window closes in {timeout}s."
+        )
+
+    def _report_quarantine_violation(self, reason):
+        """Report a quarantine rule violation; True if it triggered a ban."""
+        reporter = getattr(self.server, "report_quarantine_violation", None)
+        if reporter is None:
+            return False
+        return reporter(getattr(self.client, "ipid", None), reason)
+
+    def _warn_quarantine_once(self, message):
+        if getattr(self.client, "quarantine_warned", False):
+            return
+        self.client.quarantine_warned = True
+        self.client.send_ooc(message)
+
+    def _verification_failed(self, remaining):
+        if remaining <= 0:
+            self.client.send_ooc(
+                "Too many invalid verification attempts. Disconnecting."
+            )
+            self.client.disconnect()
+            return
+        self.client.send_ooc(
+            f"Invalid or expired verification code. {remaining} attempt(s) left."
+        )
+
+    def _handle_quarantine_ct(self, args):
+        if not self.validate_net_cmd(
+            args, self.ArgType.STR_OR_EMPTY, self.ArgType.STR, needs_auth=False
+        ):
+            self._report_quarantine_violation("malformed OOC packet")
+            return
+        args[0] = args[0].strip()
+        message = args[1]
+        if args[0] == "":
+            if self._report_quarantine_violation("OOC without a name"):
+                return
+            self._warn_quarantine_once(
+                "You must insert your OOC Name into 'Name' before you can speak."
+            )
+            return
+        if message.lstrip() != message and message.lstrip().startswith("/"):
+            self.client.send_ooc(
+                "Your message was not sent for safety reasons: you left space before that slash."
+            )
+            return
+        if not message.startswith("/"):
+            if self._report_quarantine_violation("non-verify OOC"):
+                return
+            self._warn_quarantine_once(
+                "Verification required. Type /verify <code> using the code "
+                "from /verify in Discord."
+            )
+            return
+        spl = message[1:].split(" ", 1)
+        cmd = spl[0].lower()
+        arg = spl[1].strip() if len(spl) == 2 else ""
+        if cmd != "verify":
+            if self._report_quarantine_violation("non-verify OOC command"):
+                return
+            self._warn_quarantine_once(
+                "Verification required. Only /verify <code> is available right now."
+            )
+            return
+        self._attempt_verify(arg)
+
+    def _attempt_verify(self, code):
+        verification = getattr(self.server, "verification", None)
+        if verification is None or not verification.enabled:
+            return
+        code = (code or "").strip()
+        if (
+            not code
+            or not code.isdigit()
+            or len(code) != 6
+            or verification.peek_code(code) is None
+        ):
+            if self._report_quarantine_violation("invalid verification code"):
+                return
+            self.client.verify_attempts += 1
+            remaining = verification.max_attempts - self.client.verify_attempts
+            self._verification_failed(remaining)
+            return
+        if not self._check_global_admission():
+            self.client.send_ooc(
+                "Server is experiencing high connection volume. Please try again in a moment."
+            )
+            return
+        result = verification.verify_code(code, self.client.hdid, self.client.ipid)
+        if result is None:
+            if self._report_quarantine_violation("invalid verification code"):
+                return
+            self.client.verify_attempts += 1
+            remaining = verification.max_attempts - self.client.verify_attempts
+            self._verification_failed(remaining)
+            return
+        self.client.verify_attempts = 0
+        verification.clear_violations(self.client.ipid)
+        promote = getattr(self.server, "promote_client", None)
+        if promote is not None:
+            promote(self.client)
+        else:
+            self.client.cancel_quarantine_timer()
+            self.client.is_quarantined = False
+            self.client.is_verified = True
+            self.client._hidden = False
+        self.client.send_ooc("✅ Verification successful. Welcome to the server!")
 
     def connection_lost(self, exc):
         """User disconnected
@@ -242,8 +399,34 @@ class AOProtocol(asyncio.Protocol):
             self.client.send_command("BD", msg)
             self.client.disconnect()
             return
+        self.client.is_checked = True
+
+        verification = getattr(self.server, "verification", None)
+        if verification is not None and verification.enabled:
+            remembered = verification.get_remembered(hdid, ipid)
+            if remembered is not None:
+                if not self._check_global_admission():
+                    self.client.send_command(
+                        "BD",
+                        "Server is experiencing high connection volume. Please try again later.",
+                    )
+                    self.client.disconnect()
+                    return
+                self.client.is_verified = True
+            else:
+                self.client.is_verified = False
+                enter = getattr(self.server, "enter_quarantine", None)
+                if enter is None or not enter(self.client):
+                    return
         else:
-            self.client.is_checked = True
+            if not self._check_global_admission():
+                self.client.send_command(
+                    "BD",
+                    "Server is experiencing high connection volume. Please try again later.",
+                )
+                self.client.disconnect()
+                return
+            self.client.is_verified = True
 
         database.log_connect(self.client, failed=False)
         self.client.send_command(
@@ -305,7 +488,8 @@ class AOProtocol(asyncio.Protocol):
         )
 
         # Update the timers thru handshake as well to make sure they're always in sync
-        self.client.area.update_timers(self.client, running_only=True)
+        if not getattr(self.client, "is_quarantined", False):
+            self.client.area.update_timers(self.client, running_only=True)
 
     def net_cmd_askchaa(self, _):
         """Ask for the counts of characters/evidence/music
@@ -331,6 +515,12 @@ class AOProtocol(asyncio.Protocol):
         AM#%
 
         """
+
+        if getattr(self.client, "is_quarantined", False):
+            self.client.local_area_list = []
+            self.client.local_music_list = []
+            self.client.send_command("SM")
+            return
 
         song_list = []
         if len(self.client.server.hub_manager.hubs) > 1:
@@ -366,6 +556,10 @@ class AOProtocol(asyncio.Protocol):
 
         """
 
+        if getattr(self.client, "is_quarantined", False):
+            self.client.send_quarantine_done()
+            self._send_quarantine_instructions()
+            return
         self.client.send_done()
         self.client.send_motd()
         self.client.send_hub_info()
@@ -386,6 +580,12 @@ class AOProtocol(asyncio.Protocol):
         ):
             return
         elif not self.client.is_checked:
+            return
+        if getattr(self.client, "is_quarantined", False):
+            try:
+                self.client.quarantine_select_char(args[1])
+            except ClientError:
+                return
             return
         min_age = self.server.config.get("min_connection_age", {}).get("before_cc", 0)
         if min_age > 0 and not self.client.is_mod and self.client not in self.client.area.owners:
@@ -1725,6 +1925,9 @@ class AOProtocol(asyncio.Protocol):
         """
 
         if not self.client.is_checked:
+            return
+        if getattr(self.client, "is_quarantined", False):
+            self._handle_quarantine_ct(args)
             return
         if (
             self.client.is_ooc_muted
