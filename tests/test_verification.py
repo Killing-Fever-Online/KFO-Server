@@ -15,6 +15,17 @@ class FakeServer:
             "remember_days": 7,
             "reserved_verified_slots": 8,
         }
+        verification.update(
+            {
+                "quarantine_per_ip": 2,
+                "pre_handshake_per_ip": 2,
+                "quarantine_violation_window_seconds": 15,
+                "quarantine_violation_limit": 4,
+                "quarantine_auto_ban_seconds": 3600,
+                "quarantine_repeat_ban_seconds": 86400,
+                "quarantine_repeat_window_seconds": 86400,
+            }
+        )
         verification.update(overrides)
         self.config = {"verification": verification}
 
@@ -82,9 +93,125 @@ def test_forget_remembered_and_forget_discord():
     assert vm.get_remembered("hdid-2", 2, now=12) is not None
 
     # Pending codes and remembered sessions are both revoked for a Discord user.
-    pending = vm.issue_code("u2", now=20)["code"]
+    pending = vm.issue_code("u2", now=71)["code"]
     vm.forget_discord("u2")
-    assert vm.get_remembered("hdid-2", 2, now=21) is None
-    assert vm.peek_code(pending, now=21) is None
+    assert vm.get_remembered("hdid-2", 2, now=72) is None
+    assert vm.peek_code(pending, now=72) is None
     # cooldown cleared too
-    assert vm.issue_code("u2", now=22)["code"]
+    assert vm.issue_code("u2", now=73)["code"]
+
+
+def test_quarantine_violation_limit_and_repeat_ban_escalation():
+    vm = make_manager(
+        quarantine_violation_window_seconds=10,
+        quarantine_violation_limit=3,
+        quarantine_auto_ban_seconds=60,
+        quarantine_repeat_ban_seconds=600,
+        quarantine_repeat_window_seconds=3600,
+    )
+
+    assert vm.record_violation(7, "blocked packet MS", now=100) is None
+    assert vm.record_violation(7, "blocked packet MS", now=101) is None
+    decision = vm.record_violation(7, "blocked packet MS", now=102)
+    assert decision is not None
+    assert decision["duration_seconds"] == 60
+    assert decision["repeat"] is False
+    assert "blocked packet MS" in decision["reason"]
+
+    # A burst of buffered packets after the decision must not issue duplicates.
+    assert vm.record_violation(7, "blocked packet MS", now=102.5) is None
+
+    # Other IPIDs start fresh.
+    assert vm.record_violation(8, "non-verify OOC", now=103) is None
+    assert vm.record_violation(8, "non-verify OOC", now=104) is None
+    assert vm.record_violation(8, "non-verify OOC", now=105)[
+        "duration_seconds"
+    ] == 60
+
+    # Offending again within the repeat window escalates the ban.
+    assert vm.record_violation(7, "blocked packet CT", now=200) is None
+    assert vm.record_violation(7, "blocked packet CT", now=201) is None
+    repeat = vm.record_violation(7, "blocked packet CT", now=202)
+    assert repeat["repeat"] is True
+    assert repeat["duration_seconds"] == 600
+
+
+def test_quarantine_violation_window_expires_and_clear_works():
+    vm = make_manager(
+        quarantine_violation_window_seconds=10,
+        quarantine_violation_limit=2,
+        quarantine_auto_ban_seconds=60,
+    )
+    assert vm.record_violation(9, "non-verify OOC", now=100) is None
+    # First strike has fallen out of the 10s window.
+    assert vm.record_violation(9, "non-verify OOC", now=110.1) is None
+    assert vm.record_violation(9, "non-verify OOC", now=111) is not None
+
+    vm.clear_violations(10)
+    assert vm.record_violation(10, "invalid verification code", now=200) is None
+    vm.clear_violations(10)
+    assert vm.record_violation(10, "invalid verification code", now=201) is None
+    assert vm.record_violation(10, "invalid verification code", now=202) is not None
+
+
+def test_disabled_manager_does_not_record_violations():
+    vm = make_manager(enabled=False, quarantine_violation_limit=1)
+    assert vm.record_violation(1, "blocked packet MS", now=100) is None
+
+
+def test_auto_ban_kicks_matching_ipid_and_revokes_remembered(monkeypatch):
+    from types import SimpleNamespace
+
+    from server import database
+    from server.tsuserver import TsuServer3
+
+    class FakeClient:
+        def __init__(self, ipid):
+            self.ipid = ipid
+            self.sent = []
+            self.disconnected = False
+
+        def send_command(self, command, *args):
+            self.sent.append((command, args))
+
+        def disconnect(self):
+            self.disconnected = True
+
+    vm = make_manager()
+    code = vm.issue_code("discord-user", now=10)["code"]
+    vm.verify_code(code, "hdid-a", 5, now=11)
+    assert vm.get_remembered("hdid-a", 5, now=12) is not None
+
+    same_ip_a = FakeClient(5)
+    same_ip_b = FakeClient(5)
+    other_ip = FakeClient(6)
+    server = SimpleNamespace(
+        verification=vm,
+        client_manager=SimpleNamespace(
+            clients={same_ip_a, same_ip_b, other_ip}
+        ),
+    )
+    calls = {}
+
+    def fake_ban(*args, **kwargs):
+        calls["ban"] = (args, kwargs)
+        return 42
+
+    def fake_log(*args, **kwargs):
+        calls["log"] = (args, kwargs)
+
+    monkeypatch.setattr(database, "ban", fake_ban)
+    monkeypatch.setattr(database, "log_misc", fake_log)
+
+    TsuServer3.auto_ban_ipid(
+        server, 5, "Quarantine spam: blocked packet MS", 60, repeat=False
+    )
+
+    assert calls["ban"][0] == (5, "Quarantine spam: blocked packet MS")
+    assert calls["ban"][1]["ban_type"] == "ipid"
+    assert calls["ban"][1]["banned_by"] is None
+    assert calls["log"][0] == ("auto_ban",)
+    assert same_ip_a.disconnected and same_ip_b.disconnected
+    assert not other_ip.disconnected
+    assert same_ip_a.sent[0][0] == "KB"
+    assert vm.get_remembered("hdid-a", 5, now=12) is None

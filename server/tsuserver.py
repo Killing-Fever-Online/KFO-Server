@@ -7,6 +7,7 @@ import traceback
 import websockets
 import geoip2.database
 import aiohttp
+import arrow
 import yaml
 
 from aiohttp import web
@@ -279,7 +280,101 @@ class TsuServer3:
             )
             transport.close()
             return False
+
+        verification = getattr(self, "verification", None)
+        if verification is not None and verification.enabled:
+            pending_cap = verification.pre_handshake_per_ip
+            if pending_cap > 0:
+                pending = sum(
+                    1
+                    for c in self.client_manager.clients
+                    if c.ipid == ipid
+                    and not getattr(c, "is_verified", False)
+                    and not getattr(c, "is_quarantined", False)
+                )
+                if pending >= pending_cap:
+                    self.report_quarantine_violation(
+                        ipid, "too many unverified connections"
+                    )
+                    transport.write(
+                        b"BD#Too many unverified connections from your network. "
+                        b"Please verify and reconnect.#%"
+                    )
+                    transport.close()
+                    return False
         return True
+
+    def report_quarantine_violation(self, ipid, reason):
+        """Record quarantine abuse and apply an automatic ban at threshold.
+
+        Returns ``True`` when the violation caused an automatic ban.
+        """
+        verification = getattr(self, "verification", None)
+        if verification is None or not verification.enabled:
+            return False
+        decision = verification.record_violation(ipid, reason)
+        if decision is None:
+            return False
+        self.auto_ban_ipid(
+            ipid,
+            decision["reason"],
+            decision["duration_seconds"],
+            repeat=decision["repeat"],
+        )
+        return True
+
+    def auto_ban_ipid(self, ipid, reason, duration_seconds, repeat=False):
+        """Ban an IPID through the existing ban system and kick its clients."""
+        unban_date = arrow.get().shift(seconds=duration_seconds).datetime
+        ban_id = None
+        try:
+            ban_id = database.ban(
+                ipid,
+                reason,
+                ban_type="ipid",
+                banned_by=None,
+                unban_date=unban_date,
+            )
+        except Exception:
+            logger.exception("Failed to auto-ban IPID %s", ipid)
+
+        verification = getattr(self, "verification", None)
+        if verification is not None:
+            verification.forget_remembered(ipid=ipid)
+
+        kicked = 0
+        for c in list(self.client_manager.clients):
+            if c.ipid != ipid:
+                continue
+            try:
+                c.send_command("KB", reason)
+            except Exception:
+                pass
+            c.disconnect()
+            kicked += 1
+
+        logger.warning(
+            "Auto-banned IPID %s for %ss%s (%s); kicked %d client(s)",
+            ipid,
+            duration_seconds,
+            " [repeat]" if repeat else "",
+            reason,
+            kicked,
+        )
+        try:
+            database.log_misc(
+                "auto_ban",
+                data={
+                    "ipid": ipid,
+                    "ban_id": ban_id,
+                    "reason": reason,
+                    "duration_seconds": duration_seconds,
+                    "repeat": repeat,
+                    "kicked": kicked,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to log auto-ban for IPID %s", ipid)
 
     def get_quarantine_area(self):
         """Return the hidden area that holds clients awaiting verification."""
@@ -305,6 +400,27 @@ class TsuServer3:
         quarantine cap or reserved verified player slots are exhausted.
         """
         verification = self.verification
+        quarantine_limit = verification.quarantine_per_ip
+        if quarantine_limit > 0:
+            same_ip = sum(
+                1
+                for c in self.client_manager.clients
+                if c.ipid == client.ipid
+                and getattr(c, "is_quarantined", False)
+            )
+            if same_ip >= quarantine_limit:
+                banned = self.report_quarantine_violation(
+                    client.ipid, "quarantine per-IP limit"
+                )
+                if not banned:
+                    client.send_command(
+                        "BD",
+                        "Too many unverified connections from your network. "
+                        "Please verify and reconnect.",
+                    )
+                    client.disconnect()
+                return False
+
         quarantined = sum(
             1
             for c in self.client_manager.clients
@@ -335,6 +451,7 @@ class TsuServer3:
         client.is_verified = False
         client._hidden = True
         client.quarantine_char_selected = False
+        client.quarantine_warned = False
         client.verify_attempts = 0
         client.cancel_quarantine_timer()
 
@@ -561,6 +678,13 @@ class TsuServer3:
             "code_max_attempts": 5,
             "quarantine_timeout_seconds": 120,
             "quarantine_max": 32,
+            "quarantine_per_ip": 2,
+            "pre_handshake_per_ip": 2,
+            "quarantine_violation_window_seconds": 15,
+            "quarantine_violation_limit": 4,
+            "quarantine_auto_ban_seconds": 3600,
+            "quarantine_repeat_ban_seconds": 86400,
+            "quarantine_repeat_window_seconds": 86400,
             "remember_days": 7,
             "reserved_verified_slots": 8,
         }

@@ -63,6 +63,9 @@ class AOProtocol(asyncio.Protocol):
                     "Packet rate limit exceeded from %s (%d packets/sec)",
                     ipid, len(self._packet_times),
                 )
+                if getattr(self.client, "is_quarantined", False):
+                    if self._report_quarantine_violation("packet rate limit"):
+                        return
                 self.client.send_ooc(
                     "You are sending packets too fast. You have been disconnected."
                 )
@@ -84,6 +87,9 @@ class AOProtocol(asyncio.Protocol):
             packet_size = self.server.config["packet_size"]
 
         if len(buf) > packet_size * 8:  # convert bits to bytes
+            if getattr(self.client, "is_quarantined", False):
+                if self._report_quarantine_violation("oversized packet"):
+                    return
             self.client.send_ooc(
                 "Your last action was dropped because it was too big! Contact the server administrator for more information."
             )
@@ -102,6 +108,10 @@ class AOProtocol(asyncio.Protocol):
                     logger.debug(
                         "Blocked packet %s from quarantined client %s", cmd, ipid
                     )
+                    if self._report_quarantine_violation(
+                        f"blocked packet {cmd}"
+                    ):
+                        return
                     continue
                 self.net_cmd_dispatcher[cmd](self, args)
             except KeyError:
@@ -198,6 +208,19 @@ class AOProtocol(asyncio.Protocol):
             f"this verification window closes in {timeout}s."
         )
 
+    def _report_quarantine_violation(self, reason):
+        """Report a quarantine rule violation; True if it triggered a ban."""
+        reporter = getattr(self.server, "report_quarantine_violation", None)
+        if reporter is None:
+            return False
+        return reporter(getattr(self.client, "ipid", None), reason)
+
+    def _warn_quarantine_once(self, message):
+        if getattr(self.client, "quarantine_warned", False):
+            return
+        self.client.quarantine_warned = True
+        self.client.send_ooc(message)
+
     def _verification_failed(self, remaining):
         if remaining <= 0:
             self.client.send_ooc(
@@ -213,17 +236,15 @@ class AOProtocol(asyncio.Protocol):
         if not self.validate_net_cmd(
             args, self.ArgType.STR_OR_EMPTY, self.ArgType.STR, needs_auth=False
         ):
+            self._report_quarantine_violation("malformed OOC packet")
             return
         args[0] = args[0].strip()
-        if args[0] == "":
-            self.client.send_ooc(
-                "You must insert your OOC Name into 'Name' before you can speak."
-            )
-            return
         message = args[1]
-        if self.client.ooc_mute():
-            self.client.send_ooc(
-                "You are using OOC too fast. Please try again shortly."
+        if args[0] == "":
+            if self._report_quarantine_violation("OOC without a name"):
+                return
+            self._warn_quarantine_once(
+                "You must insert your OOC Name into 'Name' before you can speak."
             )
             return
         if message.lstrip() != message and message.lstrip().startswith("/"):
@@ -232,15 +253,20 @@ class AOProtocol(asyncio.Protocol):
             )
             return
         if not message.startswith("/"):
-            self.client.send_ooc(
-                "Verification required. Type /verify <code> using the code from /kfo code in Discord."
+            if self._report_quarantine_violation("non-verify OOC"):
+                return
+            self._warn_quarantine_once(
+                "Verification required. Type /verify <code> using the code "
+                "from /kfo code in Discord."
             )
             return
         spl = message[1:].split(" ", 1)
         cmd = spl[0].lower()
         arg = spl[1].strip() if len(spl) == 2 else ""
         if cmd != "verify":
-            self.client.send_ooc(
+            if self._report_quarantine_violation("non-verify OOC command"):
+                return
+            self._warn_quarantine_once(
                 "Verification required. Only /verify <code> is available right now."
             )
             return
@@ -257,6 +283,8 @@ class AOProtocol(asyncio.Protocol):
             or len(code) != 6
             or verification.peek_code(code) is None
         ):
+            if self._report_quarantine_violation("invalid verification code"):
+                return
             self.client.verify_attempts += 1
             remaining = verification.max_attempts - self.client.verify_attempts
             self._verification_failed(remaining)
@@ -268,11 +296,14 @@ class AOProtocol(asyncio.Protocol):
             return
         result = verification.verify_code(code, self.client.hdid, self.client.ipid)
         if result is None:
+            if self._report_quarantine_violation("invalid verification code"):
+                return
             self.client.verify_attempts += 1
             remaining = verification.max_attempts - self.client.verify_attempts
             self._verification_failed(remaining)
             return
         self.client.verify_attempts = 0
+        verification.clear_violations(self.client.ipid)
         promote = getattr(self.server, "promote_client", None)
         if promote is not None:
             promote(self.client)

@@ -220,10 +220,15 @@ class Database:
         """
         with self.db as conn:
             if ban_id is None:
-                logger.info(
-                    f"{banned_by.name} ({banned_by.ipid}) "
-                    + f"banned {target_id}: '{reason}'."
-                )
+                if banned_by is None:
+                    logger.info(f"AutoMod banned {target_id}: '{reason}'.")
+                    banned_by_ipid = None
+                else:
+                    logger.info(
+                        f"{banned_by.name} ({banned_by.ipid}) "
+                        + f"banned {target_id}: '{reason}'."
+                    )
+                    banned_by_ipid = banned_by.ipid
                 ban_id = conn.execute(
                     dedent(
                         """
@@ -231,7 +236,7 @@ class Database:
                     VALUES (?, ?, ?)
                     """
                     ),
-                    (reason, banned_by.ipid, unban_date),
+                    (reason, banned_by_ipid, unban_date),
                 ).lastrowid
             if ban_type == "ipid":
                 try:

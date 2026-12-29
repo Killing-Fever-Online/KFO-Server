@@ -24,6 +24,10 @@ class VerificationManager:
         self._codes = {}
         self._last_issued = {}
         self._remembered = {}
+        # Quarantine abuse tracking: ipid -> [timestamps]
+        self._violations = {}
+        self._auto_bans = {}
+        self._last_auto_ban_decision = {}
 
     @property
     def _config(self):
@@ -59,6 +63,34 @@ class VerificationManager:
     @property
     def quarantine_max(self):
         return max(0, self._int("quarantine_max", 32))
+
+    @property
+    def quarantine_per_ip(self):
+        return max(0, self._int("quarantine_per_ip", 2))
+
+    @property
+    def pre_handshake_per_ip(self):
+        return max(0, self._int("pre_handshake_per_ip", 2))
+
+    @property
+    def violation_window_seconds(self):
+        return max(1, self._int("quarantine_violation_window_seconds", 15))
+
+    @property
+    def violation_limit(self):
+        return max(1, self._int("quarantine_violation_limit", 4))
+
+    @property
+    def auto_ban_seconds(self):
+        return max(1, self._int("quarantine_auto_ban_seconds", 3600))
+
+    @property
+    def repeat_ban_seconds(self):
+        return max(1, self._int("quarantine_repeat_ban_seconds", 86400))
+
+    @property
+    def repeat_window_seconds(self):
+        return max(1, self._int("quarantine_repeat_window_seconds", 86400))
 
     @property
     def reserved_verified_slots(self):
@@ -99,6 +131,73 @@ class VerificationManager:
             for discord_id, issued in self._last_issued.items()
             if issued >= cutoff
         }
+        violation_cutoff = now - self.violation_window_seconds
+        self._violations = {
+            key: [stamp for stamp in stamps if stamp > violation_cutoff]
+            for key, stamps in self._violations.items()
+            if any(stamp > violation_cutoff for stamp in stamps)
+        }
+        repeat_cutoff = now - self.repeat_window_seconds
+        self._auto_bans = {
+            key: [stamp for stamp in stamps if stamp > repeat_cutoff]
+            for key, stamps in self._auto_bans.items()
+            if any(stamp > repeat_cutoff for stamp in stamps)
+        }
+        self._last_auto_ban_decision = {
+            key: stamp
+            for key, stamp in self._last_auto_ban_decision.items()
+            if now - stamp < max(2, self.violation_window_seconds)
+        }
+
+    def record_violation(self, ipid, reason="", now=None):
+        """Record a quarantine rule violation for an IPID.
+
+        Returns a ban decision dict once the configured strike limit is hit,
+        otherwise ``None``.  Decisions are suppressed briefly after firing so
+        a burst of buffered packets cannot create duplicate bans.
+        """
+        if not self.enabled or ipid is None:
+            return None
+        now = time.time() if now is None else now
+        self._prune(now)
+        key = str(ipid)
+        last_decision = self._last_auto_ban_decision.get(key)
+        if last_decision is not None and now - last_decision < 2:
+            return None
+
+        stamps = self._violations.get(key, [])
+        cutoff = now - self.violation_window_seconds
+        stamps = [stamp for stamp in stamps if stamp > cutoff]
+        stamps.append(now)
+        self._violations[key] = stamps
+        if len(stamps) < self.violation_limit:
+            return None
+
+        previous = self._auto_bans.get(key, [])
+        previous = [
+            stamp for stamp in previous
+            if stamp > now - self.repeat_window_seconds
+        ]
+        repeat = bool(previous)
+        previous.append(now)
+        self._auto_bans[key] = previous
+        self._violations.pop(key, None)
+        self._last_auto_ban_decision[key] = now
+        duration = self.repeat_ban_seconds if repeat else self.auto_ban_seconds
+        reason_text = "Quarantine spam"
+        if reason:
+            reason_text = f"{reason_text}: {reason}"
+        return {
+            "duration_seconds": duration,
+            "reason": reason_text,
+            "repeat": repeat,
+            "violations": len(stamps),
+        }
+
+    def clear_violations(self, ipid):
+        """Forget pending strikes for an IPID, e.g. after it verifies."""
+        if ipid is not None:
+            self._violations.pop(str(ipid), None)
 
     def issue_code(self, discord_id, now=None):
         """Create a one-time code for a Discord user id.

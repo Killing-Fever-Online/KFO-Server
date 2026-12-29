@@ -35,6 +35,7 @@ class ClientManager:
             self.is_quarantined = False
             self.quarantine_timer = None
             self.quarantine_char_selected = False
+            self.quarantine_warned = False
             self.verify_attempts = 0
             self.transport = transport
             self.hdid = ""

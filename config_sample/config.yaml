@@ -191,9 +191,22 @@ verification:
   # invalid /verify attempts allowed per connection
   code_max_attempts: 5
   # unverified connections are dropped after this many seconds
-  quarantine_timeout_seconds: 120
+  quarantine_timeout_seconds: 60
   # max simultaneous quarantined connections
   quarantine_max: 32
+  # max quarantined connections allowed per IPID
+  quarantine_per_ip: 2
+  # max unverified pre-handshake connections allowed per IPID
+  pre_handshake_per_ip: 2
+  # quarantine abuse strikes are counted in this sliding window
+  quarantine_violation_window_seconds: 15
+  # strikes from one IPID in the window before an automatic ban
+  quarantine_violation_limit: 4
+  # automatic IP ban duration for quarantine abuse (seconds)
+  quarantine_auto_ban_seconds: 3600
+  # repeat quarantine abuse within the repeat window gets a longer ban
+  quarantine_repeat_ban_seconds: 86400
+  quarantine_repeat_window_seconds: 86400
   # remember verified (IPID, HDID) pairs for this many days
   remember_days: 7
   # free player slots kept available for verified players
