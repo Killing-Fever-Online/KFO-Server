@@ -30,6 +30,7 @@ def setup_logging(debug: bool = False):
         logging.getLogger().addHandler(debuglog_handler)
 
     logging.getLogger().setLevel(logging.DEBUG if debug else logging.INFO)
+    logging.getLogger("websockets.server").setLevel(logging.WARNING)
 
 
 def parse_client_info(client):
