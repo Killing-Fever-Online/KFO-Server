@@ -491,7 +491,7 @@ class TsuServer3:
         def expire():
             if getattr(client, "is_quarantined", False):
                 client.send_ooc(
-                    "Verification timed out. Reconnect and use /kfo code in Discord for a new code."
+                    "Verification timed out. Reconnect and use /verify in Discord for a new code."
                 )
                 client.disconnect()
 

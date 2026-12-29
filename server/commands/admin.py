@@ -54,12 +54,12 @@ def ooc_cmd_verify(client, code):
     """
     if getattr(client, "is_quarantined", False):
         client.send_ooc(
-            "Use /verify <code> with the one-time code from /kfo code in Discord."
+            "Use /verify <code> with the one-time code from /verify in Discord."
         )
         return
     if not getattr(client, "is_verified", True):
         client.send_ooc(
-            "Use /verify <code> with the one-time code from /kfo code in Discord."
+            "Use /verify <code> with the one-time code from /verify in Discord."
         )
         return
     client.send_ooc("You are already verified.")

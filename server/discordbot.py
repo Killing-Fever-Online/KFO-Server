@@ -2,7 +2,6 @@ from urllib import parse
 import asyncio
 import aiohttp
 import discord
-from discord import app_commands
 from discord.ext import commands
 from discord.utils import escape_markdown
 from discord.errors import Forbidden, HTTPException
@@ -128,15 +127,11 @@ class Bridgebot(commands.Bot):
             else:
                 await interaction.response.send_message(msg)
 
-        kfo_group = app_commands.Group(
-            name="kfo", description="KFO server verification"
-        )
-
-        @kfo_group.command(
-            name="code",
+        @self.tree.command(
+            name="verify",
             description="Get a one-time code to verify in the AO server",
         )
-        async def kfo_code(interaction: discord.Interaction):
+        async def verify(interaction: discord.Interaction):
             verification = getattr(self.server, "verification", None)
             if verification is None or not verification.enabled:
                 await interaction.response.send_message(
@@ -189,8 +184,6 @@ class Bridgebot(commands.Bot):
                 f"Type `/verify {result['code']}` in the AO server's OOC chat to finish joining.",
                 ephemeral=True,
             )
-
-        self.tree.add_command(kfo_group)
 
         @self.event
         async def on_message(message):
