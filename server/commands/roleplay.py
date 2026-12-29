@@ -670,7 +670,78 @@ def ooc_cmd_rps_rules(client, arg):
         raise ArgumentError("Invalid parameter!")
 
 
-@command(Arg("arg", rest=True, default="", help="<id> [time/start/pause/unset/cmd]"))
+def _timer_state_text(timer):
+    if timer.started:
+        remaining = timer.target - arrow.get()
+    else:
+        remaining = timer.static
+    return str(remaining)
+
+
+def _timer_list_line(timer, timer_id):
+    line = f"Timer {timer_id}"
+    if timer.character is not None:
+        line += f" [{timer.character}]"
+    if timer.hidden:
+        line += " (hidden)"
+    return line + f" is at {_timer_state_text(timer)}"
+
+
+def _resolve_timer_target(hub, token):
+    """Resolve a target token to a canonical hub character folder."""
+    folders = list(getattr(hub, "char_list", ()))
+    matching_folder = None
+    lowered = token.lower()
+    for folder in folders:
+        if folder.lower() == lowered:
+            matching_folder = folder
+            break
+
+    if token.isdigit():
+        matching_clients = [
+            c
+            for area in getattr(hub, "areas", ())
+            for c in list(getattr(area, "clients", ()))
+            if not getattr(c, "is_automation", False) and str(c.id) == token
+        ]
+        if matching_clients:
+            target_client = matching_clients[0]
+            char_id = getattr(target_client, "char_id", None)
+            if char_id is None or char_id < 0 or char_id >= len(folders):
+                raise ArgumentError(
+                    f"Client {token} has no character selected - cannot attach a timer."
+                )
+            return folders[char_id]
+
+    if matching_folder is not None:
+        return matching_folder
+
+    for folder in folders:
+        if folder.lower().startswith(lowered + " "):
+            raise ArgumentError(
+                f"Target '{token}' not found. Character folders with spaces must "
+                f'be quoted, e.g. /timer <id> "{folder}" <time> <action>.'
+            )
+    raise ArgumentError(
+        f"Unknown timer target '{token}'. Use an online client ID or a valid character folder."
+    )
+
+
+def _timer_target_visible(client, hub, timer, folder):
+    from server.timer import is_cm_plus
+
+    if is_cm_plus(client):
+        return True
+    if timer.hidden:
+        return False
+    char_id = getattr(client, "char_id", None)
+    char_list = getattr(hub, "char_list", ())
+    if char_id is None or char_id < 0 or char_id >= len(char_list):
+        return False
+    return char_list[char_id].lower() == folder.lower()
+
+
+@command(Arg("arg", rest=True, default="", help="<id> [target] [time/start/pause/unset/cmd]"))
 def ooc_cmd_timer(client, arg):
     """
     Manage a countdown timer in the current area. Note that timer of ID `0` is hub-wide. All other timer ID's are local to area.
@@ -679,34 +750,44 @@ def ooc_cmd_timer(client, arg):
     You can optionally add or subtract time, like so: `/timer 0 +5s` to add `5` seconds to timer id `0`.
     `start` starts the previously set timer, so `/timer 0 start`.
     `pause` OR `stop` pauses the timer that's currently running, so `/timer 0 pause`.
-    `unset` OR `hide` hides the timer for it to no longer show up, so `/timer 0 hide`.
+    `unset` OR `clear` removes the timer so it no longer shows up.
+    `hide` hides the timer from non-CM+ clients (only CM+ can see it). Use `unset` to remove it.
+    Target a client by ID or a character folder to attach the timer to that character:
+    `/timer 5 12 10m start` or `/timer 5 "Phoenix Wright" 10m start`. Quote folders containing spaces.
+    Character timers override public timers with the same ID for that character and follow the character across clients/areas in the hub.
     Commands can also be passed - /cmd is a command that you want to run when the timer expires. That command will be added to the stack of commands to run.
     For example, `/timer 0 /h hello there` will say "hello there" in hub chat as your client. Adding `/timer 0 /timer 0 hide` will also hide the timer when it expires.
     If you want to clear all commands, use `/timer <id> /clear`
     Usage:
-    /timer <id> [+][time] [start|pause/stop|unset/hide]
-    /timer <id> /cmd
+    /timer <id> [target] [time] [start|pause/stop|unset|hide]
+    /timer <id> [target] /cmd
     """
 
     args = shlex.split(arg)
     if len(args) < 1:
         msg = "Currently active timers:"
-        # Hub timer
-        timer = client.area.area_manager.timer
-        if timer.set:
-            if timer.started:
-                msg += f"\nTimer 0 is at {timer.target - arrow.get()}"
-            else:
-                msg += f"\nTimer 0 is at {timer.static}"
-        # Area timers
-        for timer_id, timer in enumerate(client.area.timers):
+        hub = client.area.area_manager
+        from server.timer import is_cm_plus
+
+        if is_cm_plus(client):
+            timer = hub.timer
             if timer.set:
-                if timer.started:
-                    msg += f"\nTimer {timer_id+1} is at {timer.target - arrow.get()}"
-                else:
-                    msg += f"\nTimer {timer_id+1} is at {timer.static}"
+                msg += "\n" + _timer_list_line(timer, 0)
+            for timer_id, timer in enumerate(client.area.timers):
+                if timer.set:
+                    msg += "\n" + _timer_list_line(timer, timer_id + 1)
+            registry = getattr(hub, "character_timers", None)
+            if registry is not None:
+                for timer in registry.iter_set_timers():
+                    msg += "\n" + _timer_list_line(timer, timer.id)
+        else:
+            for timer_id in range(21):
+                timer, visible = client.area.resolve_timer_for_client(client, timer_id)
+                if visible and timer.set:
+                    msg += "\n" + _timer_list_line(timer, timer_id)
         client.send_ooc(msg)
         return
+
     # TI packet specification:
     # TI#TimerID#Type#Value#%
     # TimerID = from 0 to 4 (5 possible timers total)
@@ -715,31 +796,70 @@ def ooc_cmd_timer(client, arg):
     # Type 2 = show timer
     # Type 3 = hide timer
     # Value = Time to set on the timer
-    timer_id = int(args[0])
+    try:
+        timer_id = int(args[0])
+    except ValueError:
+        raise ArgumentError("Invalid ID. Usage: /timer <id>")
     if timer_id < 0 or timer_id > 20:
         raise ArgumentError("Invalid ID. Usage: /timer <id>")
-    if timer_id == 0:
-        timer = client.area.area_manager.timer
-    else:
-        timer = client.area.timers[timer_id - 1]
-    if len(args) < 2:
-        if timer.set:
-            if timer.started:
-                client.send_ooc(f"Timer {timer_id} is at {timer.target - arrow.get()}")
-            else:
-                client.send_ooc(f"Timer {timer_id} is at {timer.static}")
+
+    hub = client.area.area_manager
+    target_folder = None
+    rest = []
+    if len(args) > 1:
+        candidate = args[1]
+        action_words = {
+            "start", "pause", "stop", "unset", "clear", "hide",
+        }
+        is_public_syntax = (
+            candidate.startswith("/")
+            or candidate.lower() in action_words
+            or pytimeparse.parse(candidate) is not None
+        )
+        if is_public_syntax:
+            rest = args[1:]
         else:
-            client.send_ooc(f"Timer {timer_id} is unset.")
-        return
+            target_folder = _resolve_timer_target(hub, candidate)
+            rest = args[2:]
+
+    registry = getattr(hub, "character_timers", None)
+
+    if not rest:
+        if target_folder is not None:
+            timer = registry.get(target_folder, timer_id) if registry is not None else None
+            if (
+                timer is not None
+                and timer.set
+                and _timer_target_visible(client, hub, timer, target_folder)
+            ):
+                client.send_ooc(_timer_list_line(timer, timer_id))
+            else:
+                client.send_ooc(f"Timer {timer_id} is unset.")
+            return
+        if target_folder is None:
+            timer, visible = client.area.resolve_timer_for_client(client, timer_id)
+            if visible and timer.set:
+                client.send_ooc(_timer_list_line(timer, timer_id))
+            else:
+                client.send_ooc(f"Timer {timer_id} is unset.")
+            return
 
     if not (client in client.area.owners) and not client.is_mod:
         raise ArgumentError("Only CMs or GMs can modify timers. Usage: /timer <id>")
-    if timer_id == 0 and not (client in client.area.area_manager.owners) and not client.is_mod:
+    if timer_id == 0 and not (client in hub.owners) and not client.is_mod:
         raise ArgumentError("Only GMs can set hub-wide timer ID 0. Usage: /timer <id>")
 
-    command_arg = args[1]
+    if target_folder is not None:
+        if registry is None:
+            raise ArgumentError("Character timers are not available in this hub.")
+        timer = registry.get_or_create(target_folder, timer_id)
+    elif timer_id == 0:
+        timer = hub.timer
+    else:
+        timer = client.area.timers[timer_id - 1]
 
-    duration_arg = args[1]
+    command_arg = rest[0]
+    duration_arg = rest[0]
     duration = pytimeparse.parse(duration_arg)
     if duration is not None:
         if timer.set:
@@ -755,8 +875,26 @@ def ooc_cmd_timer(client, arg):
         else:
             timer.static = datetime.timedelta(seconds=abs(duration))
             timer.set = True
-        if len(args) > 2:
-            command_arg = args[2]
+        if len(rest) > 1:
+            command_arg = rest[1]
+
+    def sync_timer():
+        if target_folder is not None:
+            registry.notify_timer_changed(timer)
+        elif timer_id == 0:
+            hub.sync_timer(timer_id)
+        else:
+            client.area.sync_timer(timer_id)
+
+    def set_hidden(hidden):
+        timer.hidden = hidden
+        state = "hidden from non-CM+ clients" if hidden else "visible"
+        client.send_ooc(f"Timer {timer_id} is now {state}.")
+        sync_timer()
+
+    if duration is None and command_arg.lower() == "hide":
+        set_hidden(True)
+        return
 
     if not timer.set:
         client.send_ooc(f"Timer {timer_id} is not set in this area.")
@@ -770,21 +908,21 @@ def ooc_cmd_timer(client, arg):
         timer.static = timer.target - arrow.get()
         timer.started = False
         client.send_ooc(f"Stopping timer {timer_id}.")
-    elif command_arg in ("unset", "hide"):
+    elif command_arg in ("unset", "clear"):
         timer.set = False
         timer.started = False
+        timer.hidden = False
         timer.static = None
         timer.target = None
         timer.commands.clear()
         if timer.schedule:
             timer.schedule.cancel()
-        client.send_ooc(f"Timer {timer_id} unset and hidden.")
-        if timer_id == 0:
-            client.area.area_manager.send_timer_set_time(timer_id, None)
-        else:
-            client.area.send_timer_set_time(timer_id, None)
-    elif args[1][0] == "/":
-        full = " ".join(args[1:])[1:]
+            timer.schedule = None
+        client.send_ooc(f"Timer {timer_id} unset and cleared.")
+        sync_timer()
+        return
+    elif rest[0].startswith("/"):
+        full = " ".join(rest)[1:]
         if full == "":
             txt = f"Timer {timer_id} commands:"
             for command in timer.commands:
@@ -803,29 +941,32 @@ def ooc_cmd_timer(client, arg):
         if resolve_command(client.server, cmd) is None:
             client.send_ooc(f"[Timer {timer_id}] Invalid command: {cmd}. Use /help to find up-to-date commands.")
             return
+        # Commands capture the area active when the first command is added;
+        # later timer edits from elsewhere must not retarget existing commands.
+        if target_folder is None or not timer.commands:
+            timer.area = client.area
+        if timer_id == 0 and target_folder is None:
+            timer.hub = hub
         timer.commands.append(full)
         client.send_ooc(f"Adding command to Timer {timer_id}: /{full}")
         return
 
-    # Send static time if applicable
-    if timer.set:
-        s = int(not timer.started)
-        static_time = int(timer.static.total_seconds()) * 1000
-        if timer_id == 0:
-            client.area.area_manager.send_timer_set_time(timer_id, static_time, timer.started)
-        else:
-            client.area.send_timer_set_time(timer_id, static_time, timer.started)
-        client.send_ooc(f"Timer {timer_id} is at {timer.static}")
+    if command_arg.lower() == "hide":
+        timer.hidden = True
 
-        # Record the area/hub scope the timer belongs to. Commands added to the
-        # timer run through that area's system executor client on expiry.
+    # Record the area/hub scope public timers belong to. Character timers
+    # capture the area when a command is attached instead.
+    if target_folder is None:
         timer.area = client.area
         if timer_id == 0:
-            timer.hub = client.area.area_manager
+            timer.hub = hub
 
-        from server.timer import start_schedule
+    sync_timer()
+    client.send_ooc(f"Timer {timer_id} is at {timer.static}")
 
-        start_schedule(timer)
+    from server.timer import start_schedule
+
+    start_schedule(timer)
 
 
 @mod_only(area_owners=True)
@@ -983,9 +1124,9 @@ def ooc_cmd_format_timer(client, arg):
         else:
             current_time = int(timer.static.total_seconds()) * 1000
         if args[0] == 0:
-            client.area.area_manager.send_timer_set_time(args[0], current_time, timer.started)
+            client.area.area_manager.sync_timer(args[0])
         else:
-            client.area.send_timer_set_time(args[0], current_time, timer.started)
+            client.area.sync_timer(args[0])
     client.send_ooc(f"Timer {args[0]} format: '{timer.format}'")
 
 

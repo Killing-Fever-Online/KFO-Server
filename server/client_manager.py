@@ -253,6 +253,11 @@ class ClientManager:
 
             self.is_remote_client = False
 
+        @property
+        def is_cm_plus(self):
+            """Area owners (which include hub owners) and mods."""
+            return self.is_mod or self in self.area.owners
+
         def send_raw_message(self, msg):
             """
             Send a raw packet over TCP.
@@ -496,11 +501,12 @@ class ClientManager:
             limit = self.server.config["playerlimit"]
             self.send_ooc(f"👥{players}/{limit} players online.")
 
-        def send_timer_set_time(self, timer_id=None, new_time=None, start=False):
-            if timer_id == 0:
-                timer = self.area.area_manager.timer
-            else:
-                timer = self.area.timers[timer_id-1]
+        def send_timer_set_time(self, timer_id=None, new_time=None, start=False, timer=None):
+            if timer is None:
+                if timer_id == 0:
+                    timer = self.area.area_manager.timer
+                else:
+                    timer = self.area.timers[timer_id-1]
             if self.software == "DRO":
                 # configuration. There's no situation where these values are different on KFO-Server
                 # step length cannot be manually modified yet
@@ -531,9 +537,9 @@ class ClientManager:
             else:
                 current_time = int(timer.static.total_seconds()) * 1000
             if timer_id == 0:
-                    self.area.area_manager.send_timer_set_time(timer_id, current_time, timer.started)
+                self.area.area_manager.sync_timer(timer_id)
             else:
-                    self.area.send_timer_set_time(timer_id, current_time, timer.started)
+                self.area.sync_timer(timer_id)
 
         def send_timer_set_step_length(self, timer_id=None, new_step_length=None):
             if self.software == "DRO":
@@ -873,7 +879,9 @@ class ClientManager:
                 # Record last known area ID for this character if not spectator/gm/mod, and hub autokick is not set
                 self.record_latest_area()
 
-            self.area.update_timers(self, running_only=True)
+            # A character switch can remove a character-timer override, so
+            # refresh the whole timer display (including clearing old IDs).
+            self.area.update_timers(self)
             
             if not self.hidden and not self.sneaking:
                 self.area.broadcast_player_list()
