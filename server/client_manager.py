@@ -3107,6 +3107,7 @@ class ClientManager:
             self.spe = float(fighter["SPE"])
             self.target = None
             self.selected_move = -1
+            self.selected_item = None
             self.status = None
             self.current_client = client
             self.guild = None
