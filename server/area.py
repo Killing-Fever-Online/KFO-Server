@@ -1192,116 +1192,8 @@ class Area:
             if shout != "0":
                 self.trigger("shout", client)
             if shout in ["1", "2", "3"]:
-                lwr = msg.lower()
-                target = ""
-                # message contains an "at" sign aka we're referring to someone specific
-                if "@" in lwr:
-                    target = lwr[lwr.find("@") + 1 :]
                 try:
-                    opponent = None
-                    target = target.lower()
-                    if target != "":
-                        for t in self.clients:
-                            # Ignore ourselves unless self-objecting in Scrum Debate
-                            if t == client and not (
-                                self.minigame == "Scrum Debate"
-                                and (
-                                    client.char_id in self.red_team
-                                    or client.char_id in self.blue_team
-                                )
-                            ):
-                                continue
-                            # We're @num so we're trying to grab a Client ID, don't do shownames
-                            if target.strip().isnumeric():
-                                if t.id == int(target):
-                                    opponent = t
-                                    break
-                            # Loop through the charnames if it's @text
-                            if target in t.char_name.lower() or target.split()[0] in t.char_name.lower():
-                                opponent = t
-                            # Loop through the shownames next, shownames take priority over charnames
-                            if target in t.showname.lower() or target.split()[0] in t.showname.lower():
-                                opponent = t
-
-                    old_minigame = self.minigame
-                    shout_topic = (
-                        self._clean_minigame_topic(msg)
-                        if old_minigame == ""
-                        else ""
-                    )
-
-                    # Minigame with an opponent
-                    if opponent is not None and ((shout == 2 and self.can_cross_swords) or (shout == 3 and self.can_panic_talk_action)):
-                        self.start_debate(
-                            client, opponent, shout == "3", topic=shout_topic
-                        )
-                    # Concede
-                    elif shout == "1" and self.minigame != "":
-                        commands.ooc_cmd_concede(client, "")
-                    # No target: SD participants swap sides; otherwise
-                    # OBJECTION joins/objects to last speaker; TAKE THAT starts PTA
-                    elif target == "" and (
-                        (
-                            shout in ["2", "3"]
-                            and self.minigame == "Scrum Debate"
-                            and (
-                                client.char_id in self.red_team
-                                or client.char_id in self.blue_team
-                            )
-                        )
-                        or (
-                            shout == "2"
-                            and self.minigame in ["", "Cross Swords", "Scrum Debate"]
-                            and client.char_id not in self.red_team
-                            and client.char_id not in self.blue_team
-                        )
-                        or (shout == "3" and self.minigame == "")
-                    ):
-                        if (
-                            self.minigame == "Scrum Debate"
-                            and (
-                                client.char_id in self.red_team
-                                or client.char_id in self.blue_team
-                            )
-                        ):
-                            # Object to yourself to swap sides
-                            self.start_debate(client, client)
-                        else:
-                            last_cid = (
-                                self.last_ic_message[8]
-                                if self.last_ic_message
-                                else -1
-                            )
-                            last_speaker = next(
-                                (
-                                    c
-                                    for c in self.clients
-                                    if c.char_id == last_cid
-                                    and c != client
-                                    and not c.hidden
-                                    and not c.is_remote_client
-                                    and (
-                                        self.minigame == ""
-                                        or c.char_id in self.red_team
-                                        or c.char_id in self.blue_team
-                                    )
-                                ),
-                                None,
-                            )
-                            if last_speaker is None:
-                                raise AreaError(TRIAL_MINIGAME.NO_RECENT_SPEAKER)
-                            self.start_debate(
-                                client,
-                                last_speaker,
-                                pta=shout == "3",
-                                topic=shout_topic,
-                            )
-                    # Shouter provided target but no opponent was found
-                    elif target != "" or self.minigame in ["Cross Swords", "Scrum Debate"]:
-                        raise AreaError(TRIAL_MINIGAME.TARGET_NOT_FOUND)
-
-                    # Minigame didn't swap as a result of this shout, don't display the shout
-                    if self.minigame != "" and self.minigame == old_minigame:
+                    if not self._handle_minigame_shout(client, shout, msg):
                         button = 0
                 except Exception as ex:
                     client.send_ooc(ex)
@@ -2349,6 +2241,125 @@ class Area:
         """Strip shout targets and IC markup from a topic."""
         text = " ".join(word for word in text.split() if not word.startswith("@"))
         return strip_ic_markup(text)
+
+    def _find_shout_opponent(self, client, target):
+        """Resolve an @target from a shout to a client, or None."""
+        target = target.lower()
+        opponent = None
+        for t in self.clients:
+            # Ignore ourselves unless self-objecting in Scrum Debate
+            if t == client and not (
+                self.minigame == "Scrum Debate"
+                and (
+                    client.char_id in self.red_team
+                    or client.char_id in self.blue_team
+                )
+            ):
+                continue
+            # We're @num so we're trying to grab a Client ID, don't do shownames
+            if target.strip().isnumeric():
+                if t.id == int(target):
+                    opponent = t
+                    break
+            # Loop through the charnames if it's @text
+            if target in t.char_name.lower() or target.split()[0] in t.char_name.lower():
+                opponent = t
+            # Loop through the shownames next, shownames take priority over charnames
+            if target in t.showname.lower() or target.split()[0] in t.showname.lower():
+                opponent = t
+        return opponent
+
+    def _last_minigame_speaker(self, client):
+        """Return the last eligible IC speaker in the current minigame, if any."""
+        last_cid = self.last_ic_message[8] if self.last_ic_message else -1
+        return next(
+            (
+                c
+                for c in self.clients
+                if c.char_id == last_cid
+                and c != client
+                and not c.hidden
+                and not c.is_remote_client
+                and (
+                    self.minigame == ""
+                    or c.char_id in self.red_team
+                    or c.char_id in self.blue_team
+                )
+            ),
+            None,
+        )
+
+    def _handle_minigame_shout(self, client, shout, msg):
+        """Process a Hold It/Objection/Take That shout.
+
+        Returns True if the shout should still be displayed as a normal IC
+        message, or False if it should be suppressed (e.g. a team swap).
+        """
+        old_minigame = self.minigame
+
+        # Hold It / Concede: only interacts with an active minigame
+        if shout == "1":
+            if self.minigame != "":
+                commands.ooc_cmd_concede(client, "")
+            return not (self.minigame != "" and self.minigame == old_minigame)
+
+        # Objection (2) / Take That (3)
+        lwr = msg.lower()
+        target = ""
+        if "@" in lwr:
+            target = lwr.split("@", 1)[1]
+        opponent = self._find_shout_opponent(client, target) if target != "" else None
+        topic = self._clean_minigame_topic(msg) if old_minigame == "" else ""
+
+        if self.minigame != "":
+            in_sd = (
+                self.minigame == "Scrum Debate"
+                and (
+                    client.char_id in self.red_team
+                    or client.char_id in self.blue_team
+                )
+            )
+            on_team = (
+                client.char_id in self.red_team or client.char_id in self.blue_team
+            )
+            if target == "" and in_sd:
+                # Objecting to yourself swaps sides in Scrum Debate
+                self.start_debate(client, client)
+            elif opponent is not None:
+                self.start_debate(
+                    client, opponent, pta=shout == "3", topic=topic
+                )
+            elif (
+                target == ""
+                and shout == "2"
+                and self.minigame in ["Cross Swords", "Scrum Debate"]
+                and not on_team
+            ):
+                last_speaker = self._last_minigame_speaker(client)
+                if last_speaker is not None:
+                    self.start_debate(client, last_speaker, topic=topic)
+            elif target != "" and self.minigame in ["Cross Swords", "Scrum Debate"]:
+                raise AreaError(TRIAL_MINIGAME.TARGET_NOT_FOUND)
+            return not (self.minigame != "" and self.minigame == old_minigame)
+
+        # No minigame running: only start one if it is enabled in this area.
+        if shout == "2" and not self.can_cross_swords:
+            return True
+        if shout == "3" and not self.can_panic_talk_action:
+            return True
+
+        if opponent is not None:
+            self.start_debate(client, opponent, pta=shout == "3", topic=topic)
+        elif target != "":
+            raise AreaError(TRIAL_MINIGAME.TARGET_NOT_FOUND)
+        else:
+            last_speaker = self._last_minigame_speaker(client)
+            if last_speaker is None:
+                # Nobody to object to; just show the shout normally
+                return True
+            self.start_debate(client, last_speaker, pta=shout == "3", topic=topic)
+
+        return not (self.minigame != "" and self.minigame == old_minigame)
 
     def _cancel_minigame_topic_warn(self):
         if self.minigame_topic_warn_schedule:
