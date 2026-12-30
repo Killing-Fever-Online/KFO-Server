@@ -1231,7 +1231,7 @@ class Area:
                     )
 
                     # Minigame with an opponent
-                    if opponent is not None and shout in ["2", "3"]:
+                    if opponent is not None and ((shout == 2 and self.can_cross_swords) or (shout == 3 and self.can_panic_talk_action)):
                         self.start_debate(
                             client, opponent, shout == "3", topic=shout_topic
                         )
