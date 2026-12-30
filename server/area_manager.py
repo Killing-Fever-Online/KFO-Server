@@ -1,6 +1,6 @@
 from server.exceptions import ClientError, AreaError, ArgumentError, ServerError
 from server.area import Area
-from server.timer import Timer
+from server.timer import Timer, CharacterTimers
 from server.remote_client import RemoteClient
 from collections import OrderedDict
 from server.constants import derelative, BroadcastType
@@ -62,6 +62,7 @@ class AreaManager:
         self.time_of_day = ""
 
         self.timer = Timer(0, hub=self)
+        self.character_timers = CharacterTimers(self)
         
         # RPS-5 rules as default
         self.rps_rules = [
@@ -644,9 +645,14 @@ class AreaManager:
             self.send_remote_command(client.broadcast_list, cmd, *args)
 
     def send_timer_set_time(self, timer_id=None, new_time=None, start=False):
-        """Broadcast a timer to all areas in this hub."""
+        """Broadcast a raw timer packet to all areas in this hub."""
         for area in self.areas:
             area.send_timer_set_time(timer_id, new_time, start)
+
+    def sync_timer(self, timer_id):
+        """Re-send a timer ID to every hub client, respecting overrides/hidden."""
+        for area in self.areas:
+            area.sync_timer(timer_id)
 
     def broadcast_area_list(self, refresh=False):
         """Global update of all areas for the client music lists in the hub."""

@@ -797,34 +797,79 @@ class Area:
             jd = 0
         client.send_command("JD", jd)
 
+    def _character_folder_for(self, client):
+        char_id = getattr(client, "char_id", None)
+        if char_id is None or char_id < 0:
+            return None
+        char_list = getattr(self.area_manager, "char_list", ())
+        if char_id >= len(char_list):
+            return None
+        return char_list[char_id]
+
+    def resolve_timer_for_client(self, client, timer_id):
+        """
+        Determine which timer to display to a client for a given timer ID.
+
+        Character timers take priority over public timers (the area timer,
+        or the hub timer for ID 0). A hidden character timer still overrides
+        the public timer even if the player does not have CM+, though it
+        remains invisible to them. Returns a tuple of (timer, visible).
+        """
+        registry = getattr(self.area_manager, "character_timers", None)
+        if registry is not None:
+            folder = self._character_folder_for(client)
+            if folder is not None:
+                char_timer = registry.get(folder, timer_id)
+                if char_timer is not None and char_timer.set:
+                    from server.timer import is_cm_plus
+
+                    visible = not char_timer.hidden or is_cm_plus(client)
+                    return char_timer, visible
+
+        if timer_id == 0:
+            timer = self.area_manager.timer
+        else:
+            timer = self.timers[timer_id - 1]
+        if timer.set:
+            from server.timer import is_cm_plus
+
+            visible = not timer.hidden or is_cm_plus(client)
+            return timer, visible
+        return timer, False
+
+    def send_resolved_timer_to_client(self, client, timer_id):
+        """Send the timer state that this specific client should see."""
+        timer, visible = self.resolve_timer_for_client(client, timer_id)
+        if visible and timer.set:
+            current_time = timer.static
+            if timer.started:
+                current_time = timer.target - arrow.get()
+            int_time = int(current_time.total_seconds()) * 1000
+            client.send_timer_set_time(timer_id, int_time, timer.started, timer=timer)
+        else:
+            client.send_timer_set_time(timer_id, None, False, timer=timer)
+
+    def sync_timer(self, timer_id):
+        """Re-send a timer ID to every client in this area, respecting overrides."""
+        for client in list(self.clients):
+            self.send_resolved_timer_to_client(client, timer_id)
+
     def update_timers(self, client, running_only=False):
         """Update the timers for the target client"""
         # this client didn't even pick char yet
         if client.char_id is None:
             return
 
-        # Hub timers
-        timer = client.area.area_manager.timer
-        if timer.set:
-            current_time = timer.static
-            if timer.started:
-                current_time = timer.target - arrow.get()
-            int_time = int(current_time.total_seconds()) * 1000
-            client.send_timer_set_time(0, int_time, timer.started)
-        elif not running_only:
-            client.send_timer_set_time(0, None, False)
-
-        # Area timers
-        for timer_id, timer in enumerate(self.timers):
-            # Send static time if applicable
-            if timer.set:
+        for timer_id in range(21):
+            timer, visible = self.resolve_timer_for_client(client, timer_id)
+            if visible and timer.set:
                 current_time = timer.static
                 if timer.started:
                     current_time = timer.target - arrow.get()
                 int_time = int(current_time.total_seconds()) * 1000
-                client.send_timer_set_time(timer_id + 1, int_time, timer.started)
+                client.send_timer_set_time(timer_id, int_time, timer.started, timer=timer)
             elif not running_only:
-                client.send_timer_set_time(timer_id + 1, None, False)
+                client.send_timer_set_time(timer_id, None, False, timer=timer)
 
     def remove_client(self, client):
         """Remove a disconnected client from the area."""
