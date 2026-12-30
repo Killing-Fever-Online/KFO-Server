@@ -157,7 +157,7 @@ class Database:
             logger.debug("Migration to v1 complete")
 
     def migrate(self):
-        for version in [2, 3, 4, 5, 6, 7, 8]:
+        for version in [2, 3, 4, 5, 6, 7, 8, 9]:
             self.migrate_to_version(version)
 
     def migrate_to_version(self, version):
@@ -202,6 +202,132 @@ class Database:
                 """
                 ),
                 (hdid, ipid),
+            )
+
+    def load_verification_codes(self):
+        """Load persisted one-time verification codes."""
+        with self.db as conn:
+            rows = conn.execute(
+                dedent(
+                    """
+                SELECT code, discord_id, created_at, expires_at
+                FROM verification_codes
+                """
+                )
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_verification_code(
+        self, code, discord_id, created_at, expires_at
+    ):
+        """Insert or replace a one-time verification code."""
+        with self.db as conn:
+            conn.execute(
+                dedent(
+                    """
+                INSERT INTO verification_codes(
+                    code, discord_id, created_at, expires_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                    discord_id = excluded.discord_id,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """
+                ),
+                (str(code), str(discord_id), created_at, expires_at),
+            )
+
+    def delete_verification_code(self, code=None, discord_id=None):
+        """Delete persisted codes matching a code and/or Discord user id."""
+        if code is None and discord_id is None:
+            return
+        conditions = []
+        params = []
+        if code is not None:
+            conditions.append("code = ?")
+            params.append(str(code))
+        if discord_id is not None:
+            conditions.append("discord_id = ?")
+            params.append(str(discord_id))
+        with self.db as conn:
+            conn.execute(
+                f"DELETE FROM verification_codes WHERE {' AND '.join(conditions)}",
+                params,
+            )
+
+    def delete_expired_verification_codes(self, now):
+        """Delete persisted verification codes expired at or before now."""
+        with self.db as conn:
+            conn.execute(
+                "DELETE FROM verification_codes WHERE expires_at <= ?",
+                (now,),
+            )
+
+    def load_verification_sessions(self):
+        """Load persisted remembered verification sessions."""
+        with self.db as conn:
+            rows = conn.execute(
+                dedent(
+                    """
+                SELECT ipid, hdid, discord_id, expires_at
+                FROM verification_sessions
+                """
+                )
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_verification_session(
+        self, ipid, hdid, discord_id, expires_at
+    ):
+        """Insert or refresh a remembered verification session."""
+        with self.db as conn:
+            conn.execute(
+                dedent(
+                    """
+                INSERT INTO verification_sessions(
+                    ipid, hdid, discord_id, expires_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(ipid, hdid) DO UPDATE SET
+                    discord_id = excluded.discord_id,
+                    expires_at = excluded.expires_at
+                """
+                ),
+                (int(ipid), str(hdid), str(discord_id), expires_at),
+            )
+
+    def delete_verification_sessions(
+        self, ipid=None, hdid=None, discord_id=None
+    ):
+        """Delete remembered sessions matching the supplied filters.
+
+        With no filters, all remembered sessions are removed.
+        """
+        conditions = []
+        params = []
+        if ipid is not None:
+            conditions.append("ipid = ?")
+            params.append(int(ipid))
+        if hdid is not None:
+            conditions.append("hdid = ?")
+            params.append(str(hdid))
+        if discord_id is not None:
+            conditions.append("discord_id = ?")
+            params.append(str(discord_id))
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        with self.db as conn:
+            conn.execute(
+                f"DELETE FROM verification_sessions {where}",
+                params,
+            )
+
+    def delete_expired_verification_sessions(self, now):
+        """Delete remembered sessions expired at or before now."""
+        with self.db as conn:
+            conn.execute(
+                "DELETE FROM verification_sessions WHERE expires_at <= ?",
+                (now,),
             )
 
     def ban(
