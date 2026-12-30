@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from server.verification import VerificationError, VerificationManager
@@ -32,6 +34,147 @@ class FakeServer:
 
 def make_manager(**overrides):
     return VerificationManager(FakeServer(**overrides))
+
+
+class FakeStore:
+    """In-memory stand-in for the database verification persistence methods."""
+
+    def __init__(self):
+        self.codes = {}
+        self.sessions = {}
+
+    def load_verification_codes(self):
+        return [
+            {"code": code, **data}
+            for code, data in self.codes.items()
+        ]
+
+    def save_verification_code(
+        self, code, discord_id, created_at, expires_at
+    ):
+        self.codes[str(code)] = {
+            "discord_id": str(discord_id),
+            "created_at": created_at,
+            "expires_at": expires_at,
+        }
+
+    def delete_verification_code(self, code=None, discord_id=None):
+        for key, data in list(self.codes.items()):
+            if code is not None and key != str(code):
+                continue
+            if discord_id is not None and data["discord_id"] != str(discord_id):
+                continue
+            del self.codes[key]
+
+    def delete_expired_verification_codes(self, now):
+        self.codes = {
+            code: data
+            for code, data in self.codes.items()
+            if data["expires_at"] > now
+        }
+
+    def load_verification_sessions(self):
+        return [
+            {"ipid": ipid, "hdid": hdid, **data}
+            for (ipid, hdid), data in self.sessions.items()
+        ]
+
+    def save_verification_session(
+        self, ipid, hdid, discord_id, expires_at
+    ):
+        self.sessions[(int(ipid), str(hdid))] = {
+            "discord_id": str(discord_id),
+            "expires_at": expires_at,
+        }
+
+    def delete_verification_sessions(
+        self, ipid=None, hdid=None, discord_id=None
+    ):
+        for (key_ipid, key_hdid), data in list(self.sessions.items()):
+            if ipid is not None and key_ipid != int(ipid):
+                continue
+            if hdid is not None and key_hdid != str(hdid):
+                continue
+            if (
+                discord_id is not None
+                and data["discord_id"] != str(discord_id)
+            ):
+                continue
+            del self.sessions[(key_ipid, key_hdid)]
+
+    def delete_expired_verification_sessions(self, now):
+        self.sessions = {
+            key: data
+            for key, data in self.sessions.items()
+            if data["expires_at"] > now
+        }
+
+
+def test_codes_and_sessions_persist_across_restart():
+    now = time.time()
+    store = FakeStore()
+    vm1 = VerificationManager(FakeServer(), store=store)
+    code = vm1.issue_code("u1", now=now)["code"]
+    assert code in store.codes
+
+    # An unconsumed code survives a restart.
+    vm2 = VerificationManager(FakeServer(), store=store)
+    assert vm2.peek_code(code, now=now + 1) == {"discord_id": "u1"}
+    assert vm2.verify_code(code, "hdid-a", 7, now=now + 2) == {
+        "discord_id": "u1"
+    }
+    assert code not in store.codes
+
+    # The remembered session survives another restart.
+    vm3 = VerificationManager(FakeServer(), store=store)
+    remembered = vm3.get_remembered("hdid-a", 7, now=now + 3)
+    assert remembered is not None
+    assert remembered["discord_id"] == "u1"
+
+    # Expired persisted sessions are pruned on load.
+    vm3._remembered[("7", "hdid-a")]["expires_at"] = now - 1
+    store.save_verification_session(7, "hdid-a", "u1", now - 1)
+    vm4 = VerificationManager(FakeServer(), store=store)
+    assert vm4.get_remembered("hdid-a", 7, now=now + 4) is None
+    assert not store.sessions
+
+
+def test_forget_discord_removes_persisted_state():
+    now = time.time()
+    store = FakeStore()
+    vm1 = VerificationManager(FakeServer(), store=store)
+    code = vm1.issue_code("u1", now=now)["code"]
+    vm1.verify_code(code, "hdid-a", 7, now=now + 1)
+
+    vm2 = VerificationManager(FakeServer(), store=store)
+    other = vm2.issue_code("u2", now=now + 2)["code"]
+    vm2.verify_code(other, "hdid-b", 8, now=now + 3)
+
+    vm2.forget_discord("u1")
+    assert "u1" not in {
+        data["discord_id"] for data in store.sessions.values()
+    }
+    assert "u1" not in {
+        data["discord_id"] for data in store.codes.values()
+    }
+
+    vm3 = VerificationManager(FakeServer(), store=store)
+    assert vm3.get_remembered("hdid-a", 7, now=now + 4) is None
+    assert vm3.get_remembered("hdid-b", 8, now=now + 4) is not None
+
+
+def test_forget_remembered_removes_persisted_session():
+    now = time.time()
+    store = FakeStore()
+    vm1 = VerificationManager(FakeServer(), store=store)
+    code = vm1.issue_code("u1", now=now)["code"]
+    vm1.verify_code(code, "hdid-a", 7, now=now + 1)
+
+    vm1.forget_remembered(ipid=7)
+    assert not store.sessions
+
+    vm2 = VerificationManager(FakeServer(), store=store)
+    assert vm2.get_remembered("hdid-a", 7, now=now + 2) is None
 
 
 def test_disabled_manager_rejects_codes():

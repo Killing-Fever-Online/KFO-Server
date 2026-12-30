@@ -128,7 +128,7 @@ class TsuServer3:
             print("Please check sample config files for the correct format.")
             sys.exit(1)
 
-        self.verification = VerificationManager(self)
+        self.verification = VerificationManager(self, store=database)
         self.medieval_parser = MedievalParser()
         self.client_manager = ClientManager(self)
         self.player_state_observer = PlayerStateObserver(self)

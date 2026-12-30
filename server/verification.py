@@ -17,10 +17,16 @@ class VerificationError(Exception):
 
 
 class VerificationManager:
-    """Owns one-time Discord codes and remembered verified sessions."""
+    """Owns one-time Discord codes and remembered verified sessions.
 
-    def __init__(self, server):
+    Pass ``store=database`` in production to persist codes and remembered
+    sessions across restarts.  Without a store the manager is memory-only,
+    which is useful for tests.
+    """
+
+    def __init__(self, server, store=None):
         self.server = server
+        self._store = store
         self._codes = {}
         self._last_issued = {}
         self._remembered = {}
@@ -28,6 +34,8 @@ class VerificationManager:
         self._violations = {}
         self._auto_bans = {}
         self._last_auto_ban_decision = {}
+        if self._store is not None:
+            self._load_persisted()
 
     @property
     def _config(self):
@@ -114,17 +122,56 @@ class VerificationManager:
         value = self._config.get("discord_guild_id", "")
         return str(value).strip() if value is not None else ""
 
+    def _load_persisted(self):
+        """Restore codes and remembered sessions from the database."""
+        now = time.time()
+        for row in self._store.load_verification_codes():
+            if row["expires_at"] <= now:
+                continue
+            self._codes[str(row["code"])] = {
+                "discord_id": str(row["discord_id"]),
+                "created_at": row["created_at"],
+                "expires_at": row["expires_at"],
+            }
+        for row in self._store.load_verification_sessions():
+            if row["expires_at"] <= now:
+                continue
+            key = (str(row["ipid"]), str(row["hdid"]))
+            self._remembered[key] = {
+                "discord_id": str(row["discord_id"]),
+                "expires_at": row["expires_at"],
+            }
+        self._store.delete_expired_verification_codes(now)
+        self._store.delete_expired_verification_sessions(now)
+
     def _prune(self, now):
+        expired_codes = [
+            code
+            for code, data in self._codes.items()
+            if data["expires_at"] <= now
+        ]
         self._codes = {
             code: data
             for code, data in self._codes.items()
             if data["expires_at"] > now
         }
+        expired_sessions = [
+            key
+            for key, data in self._remembered.items()
+            if data["expires_at"] <= now
+        ]
         self._remembered = {
             key: data
             for key, data in self._remembered.items()
             if data["expires_at"] > now
         }
+        if self._store is not None:
+            for code in expired_codes:
+                self._store.delete_verification_code(code=code)
+            for ipid, hdid in expired_sessions:
+                self._store.delete_verification_sessions(
+                    ipid=ipid, hdid=hdid
+                )
         cutoff = now - max(3600, self.code_cooldown_seconds * 2)
         self._last_issued = {
             discord_id: issued
@@ -223,6 +270,8 @@ class VerificationManager:
         for code, data in list(self._codes.items()):
             if data["discord_id"] == discord_id:
                 del self._codes[code]
+                if self._store is not None:
+                    self._store.delete_verification_code(code=code)
 
         for _ in range(32):
             code = str(secrets.randbelow(900000) + 100000)
@@ -232,11 +281,16 @@ class VerificationManager:
             raise VerificationError("Could not generate a verification code; try again.")
 
         ttl = self.code_ttl_seconds
+        expires_at = now + ttl
         self._codes[code] = {
             "discord_id": discord_id,
             "created_at": now,
-            "expires_at": now + ttl,
+            "expires_at": expires_at,
         }
+        if self._store is not None:
+            self._store.save_verification_code(
+                code, discord_id, now, expires_at
+            )
         self._last_issued[discord_id] = now
         return {"code": code, "ttl": ttl}
 
@@ -270,14 +324,21 @@ class VerificationManager:
         entry = self._codes.pop(code, None)
         if entry is None or entry["expires_at"] <= now:
             return None
+        if self._store is not None:
+            self._store.delete_verification_code(code=code)
 
         discord_id = entry["discord_id"]
         days = self.remember_days
         if days > 0 and hdid and ipid is not None:
+            expires_at = now + days * 86400
             self._remembered[(str(ipid), str(hdid))] = {
                 "discord_id": discord_id,
-                "expires_at": now + days * 86400,
+                "expires_at": expires_at,
             }
+            if self._store is not None:
+                self._store.save_verification_session(
+                    ipid, hdid, discord_id, expires_at
+                )
         return {"discord_id": discord_id}
 
     def get_remembered(self, hdid, ipid, now=None):
@@ -297,6 +358,8 @@ class VerificationManager:
         """Remove remembered entries matching HDID and/or IPID."""
         if hdid is None and ipid is None:
             self._remembered.clear()
+            if self._store is not None:
+                self._store.delete_verification_sessions()
             return
         for key in list(self._remembered):
             key_ipid, key_hdid = key
@@ -305,6 +368,10 @@ class VerificationManager:
             if ipid is not None and key_ipid != str(ipid):
                 continue
             del self._remembered[key]
+        if self._store is not None:
+            self._store.delete_verification_sessions(
+                ipid=ipid, hdid=hdid
+            )
 
     def forget_discord(self, discord_id):
         """Revoke remembered sessions and pending codes for a Discord user."""
@@ -316,3 +383,8 @@ class VerificationManager:
             if self._codes[code].get("discord_id") == discord_id:
                 del self._codes[code]
         self._last_issued.pop(discord_id, None)
+        if self._store is not None:
+            self._store.delete_verification_code(discord_id=discord_id)
+            self._store.delete_verification_sessions(
+                discord_id=discord_id
+            )

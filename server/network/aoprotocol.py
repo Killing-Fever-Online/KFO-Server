@@ -202,10 +202,15 @@ class AOProtocol(asyncio.Protocol):
             return
         minutes = max(1, verification.code_ttl_seconds // 60)
         timeout = verification.quarantine_timeout_seconds
+        discord = ""
+        if self.server.server_links is not None:
+            discord = self.server.server_links.get("Discord", "")
+        if discord != "":
+            discord = f"\nDiscord Invite: {discord}"
         self.client.send_ooc(
-            "🔒 Discord verification required. Use /verify in the KFO Discord "
+            "🔒 Discord verification required. Use /verify in the Server Discord "
             f"to get a code, then type /verify <code> in OOC here. "
-            f"Codes last {minutes} min; this verification window closes in {timeout}s."
+            f"Codes last {minutes} min; this verification window closes in {timeout}s.{discord}"
         )
 
     def _report_quarantine_violation(self, reason):
